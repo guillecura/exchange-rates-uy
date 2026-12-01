@@ -2,13 +2,13 @@
  * The client: what an app uses to read exchange rates, the same calls in two ways.
  *
  *   With a server (`baseUrl`): it asks an exchange-rates-uy server, which keeps the history and the pairs (yours, or
- *   rates.whitebear.io with its key).
+ *   one whose key you were given).
  *   Without one: it reads the sources itself, the BCU and the market, with the same arithmetic the server uses
  *   (`direct.ts`), and the market's past days from the package's archive (`data/market`), and in a browser the BCU
  *   refuses other pages (no CORS), so there the direct way works on a server (Node, Deno, Workers) only.
  *
  *   import { createRatesClient } from "exchange-rates-uy/client";
- *   const rates = createRatesClient({ baseUrl: "https://rates.whitebear.io/api", key: Deno.env.get("RATES_API_KEY") });
+ *   const rates = createRatesClient({ baseUrl: "https://your-server/api", key: Deno.env.get("RATES_API_KEY") });
  *   const alone = createRatesClient({ pairs: ["USD/UYU", "EUR/UYU"] });   // no server
  *   const bank = await rates.official();                 // the BCU's pesos per unit, buying and selling
  *   const usd = await rates.history("USD/UYU", { from: "2026-01-01" });
@@ -74,7 +74,7 @@ export interface Conversion {
 }
 
 export interface ServerOptions {
-  /** The API's address, `…/api` included: `https://rates.whitebear.io/api`. */
+  /** The API's address, `…/api` included: `https://your-server/api`. */
   baseUrl: string;
   /** The server-side caller's key, when the server asks for one. Never put it in a browser. */
   key?: string;

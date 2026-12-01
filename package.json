@@ -91,6 +91,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "archive": "node scripts/archive.ts",
+    "version": "node scripts/version.ts",
     "start": "node --disable-warning=ExperimentalWarning src/cli.ts serve",
     "prepublishOnly": "npm run typecheck && npm test && npm run build",
     "prepare": "npm run build"

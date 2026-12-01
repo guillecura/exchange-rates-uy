@@ -3,18 +3,21 @@ import Foundation
 /// The client without a server: the same calls, answered by reading the sources directly, with the same arithmetic as
 /// the server and the JavaScript client (src/rates in the package): the BCU's SOAP service, one day or a range at a
 /// time, and ExchangeRate-API's table; the market's past days (from 2 March 2024) from the package's own archive
-/// (`data/market/YYYY-MM.json`), a month per request, kept.
+/// (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest release's for a day
+/// this version's lacks.
 struct Direct: Sendable {
     let pairs: [(base: String, quote: String)]
     let isos: [String]
     let session: URLSession
-    let archive = Archive()
+    let archive: Archive
 
-    init(pairs: [String], currencies: [String], session: URLSession) {
+    /// `now` is the clock the archive's months are kept by (a test's; the system's otherwise).
+    init(pairs: [String], currencies: [String], session: URLSession, now: @escaping @Sendable () -> Date = { Date() }) {
         self.pairs = pairs.compactMap { Direct.sides($0) }
         var seen = Set<String>()
         isos = (self.pairs.flatMap { [$0.base, $0.quote] } + currencies.map { $0.uppercased() }).filter { seen.insert($0).inserted }
         self.session = session
+        archive = Archive(now: now)
     }
 
     // MARK: The sources
@@ -35,30 +38,72 @@ struct Direct: Sendable {
     /// The market's past: the package's archive, a table a day since this one.
     static let pastFrom = "2024-03-02"
     static let pastCredit = Credit(label: "exchange-rates-uy", href: "https://github.com/guillecura/exchange-rates-uy")
-    /// Where a month of the archive is read from, in order: the package as npm serves it, then the repository.
+    /// Where a month of the archive is read from, in order: the package as npm serves it, then the repository's tag,
+    /// both at this version (`Direct.version`), whose files never change.
     static func archiveURLs(_ month: String) -> [URL] {
+        [
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@\(version)/data/market/\(month).json",
+            "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/v\(version)/data/market/\(month).json",
+        ].compactMap(URL.init(string:))
+    }
+
+    /// The newest release's copy (`@1` on npm, the repository's `main`), which grows every month: read only for a day
+    /// `archiveURLs` cannot give (its month lacks the day, or there is no such month: an app built before it). Nothing
+    /// here is kept for good, and each day of it is still taken only whole and plausible (`plausible`).
+    static func floatingArchiveURLs(_ month: String) -> [URL] {
         [
             "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/\(month).json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/\(month).json",
         ].compactMap(URL.init(string:))
     }
 
-    /// The months of the archive read, kept; a month is read again after six hours when a day asked for is not in it.
-    actor Archive {
-        private var months: [String: (at: Date, days: [String: [String: Double]])] = [:]
+    /// A month the archive answered is read again after this long when a day asked for is not in it.
+    static let stale: TimeInterval = 6 * 3600
+    /// A month no copy could give is not asked for again before this long (as the package's `archivedDay`).
+    static let retry: TimeInterval = 60
 
+    /// Whether a past day's table can be believed (the package's plausibleTable): the peso in it, the dollar one dollar,
+    /// every figure finite and above zero. One that is not is refused whole.
+    static func plausible(_ perUsd: [String: Double]) -> Bool {
+        perUsd["UYU"] != nil && (perUsd["USD"] ?? 1) == 1 && perUsd.allSatisfy { iso, v in
+            iso.utf8.count == 3 && iso.utf8.allSatisfy { (65...90).contains($0) } && v.isFinite && v > 0
+        }
+    }
+
+    /// The months of the archive read, kept, each copy on its own (this version's, the newest release's): one answered is
+    /// read again after six hours when a day asked for is not in it (`stale`); one that no copy could give (none has it
+    /// yet, or the network failed) is not asked for again for a minute (`retry`), so walking back a week or a history day
+    /// by day costs its URLs once, not once a day. A month read again that cannot be read keeps the days it had.
+    actor Archive {
+        private var months: [String: (next: Date, days: [String: [String: Double]]?)] = [:]
+        private let now: @Sendable () -> Date
+
+        init(now: @escaping @Sendable () -> Date) { self.now = now }
+
+        /// `day`'s table, only plausible: from this version's copy of its month; when that lacks the day (or has no
+        /// plausible table for it, or there is no such month), from the newest release's.
         func day(_ day: String, session: URLSession) async -> [String: Double]? {
             let month = String(day.prefix(7))
-            if let kept = months[month], kept.days[day] != nil || Date().timeIntervalSince(kept.at) < 6 * 3600 { return kept.days[day] }
+            if let t = await read(month, key: month, urls: Direct.archiveURLs(month), day: day, session: session), Direct.plausible(t) { return t }
+            if let t = await read(month, key: "\(month) floating", urls: Direct.floatingArchiveURLs(month), day: day, session: session), Direct.plausible(t) { return t }
+            return nil
+        }
+
+        private func read(_ month: String, key: String, urls: [URL], day: String, session: URLSession) async -> [String: Double]? {
+            let kept = months[key]
+            if let kept, kept.days?[day] != nil || now() < kept.next { return kept.days?[day] }
             struct File: Decodable { let month: String; let days: [String: [String: Double]] }
-            for url in Direct.archiveURLs(month) {
+            for url in urls {
                 guard let got = try? await session.data(for: URLRequest(url: url, timeoutInterval: 15)),
                       (got.1 as? HTTPURLResponse)?.statusCode == 200,
                       let f = try? JSONDecoder().decode(File.self, from: got.0), f.month == month else { continue }
-                months[month] = (Date(), f.days)
+                months[key] = (now().addingTimeInterval(Direct.stale), f.days)
                 return f.days[day]
             }
-            return nil
+            // Nothing read: the days it had (or another read of it got meanwhile) still answer; asked for again in a minute.
+            let had = months[key]?.days ?? kept?.days
+            months[key] = (now().addingTimeInterval(Direct.retry), had)
+            return had?[day]
         }
     }
 
@@ -137,7 +182,7 @@ struct Direct: Sendable {
         for back in 0..<7 {
             let d = Direct.shift(day, -back)
             if d < Direct.pastFrom { break }
-            if var perUsd = await archive.day(d, session: session), perUsd["UYU"] != nil {
+            if var perUsd = await archive.day(d, session: session) {
                 perUsd["USD"] = 1
                 return (d, perUsd)
             }

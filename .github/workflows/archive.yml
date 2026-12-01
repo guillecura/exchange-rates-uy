@@ -1,17 +1,30 @@
 # The market's archive, once a month: the days added up to yesterday (data/market), and the package published with
-# them. npm takes it from this workflow alone (trusted publishing: no token kept anywhere).
+# them. npm takes it from this workflow alone (trusted publishing: no token kept anywhere), so every release goes
+# through here, in one of three ways:
+#   - the schedule: a patch when days were added, and nothing otherwise;
+#   - run by hand: whatever days there are, and a release with the bump chosen, even when no day was added;
+#   - a tag v<version> pushed (`npm version minor && git push --follow-tags`): that tag published, when package.json
+#     says the same version and npm does not have it yet.
 name: Archive
 on:
   schedule: [{ cron: "0 9 1 * *" }]   # the 1st, 06:00 in Montevideo
   workflow_dispatch:
     inputs:
       to: { description: "Add days up to this one (YYYY-MM-DD); yesterday by default", required: false }
+      bump:
+        description: "The release: published with this bump even when no day was added"
+        type: choice
+        options: [patch, minor]
+        default: patch
+  push:
+    tags: ["v*"]
 permissions:
   contents: write
   id-token: write
 concurrency: { group: archive }
 jobs:
   archive:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,19 +32,61 @@ jobs:
         with: { node-version: 24, registry-url: "https://registry.npmjs.org", cache: npm }
       - run: npm install -g npm@latest
       - run: npm ci
-      - run: npm run archive -- ${{ inputs.to }}
+      - run: npm run archive -- ${TO:+"$TO"}
+        env:
+          TO: ${{ inputs.to }}
       - id: grew
         run: echo "files=$(git status --porcelain data | wc -l)" >> "$GITHUB_OUTPUT"
-      - if: steps.grew.outputs.files != '0'
+      # The schedule publishes only when days were added (a patch); a run by hand always does, with its bump.
+      - if: steps.grew.outputs.files != '0' || github.event_name == 'workflow_dispatch'
+        env:
+          GREW: ${{ steps.grew.outputs.files }}
+          BUMP: ${{ inputs.bump || 'patch' }}
         run: |
+          case "$BUMP" in patch|minor) ;; *) echo "::error::bump is patch or minor, not $BUMP"; exit 1 ;; esac
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          npm version patch --no-git-tag-version
+          # Its `version` script (scripts/version.ts) writes the new version everywhere else it is kept and stages it:
+          # src/version.ts and the Swift and Kotlin clients' (the archive is read at it), Package.swift, the README.
+          npm version "$BUMP" --no-git-tag-version
           V=$(node -p 'require("./package.json").version')
-          sed -i -E "s/(exchange-rates-uy\", from: \")[0-9.]+/\1$V/" Package.swift
-          sed -i -E "s/(exchange-rates-uy:v)[0-9.]+/\1$V/" README.md
-          git add data package.json package-lock.json Package.swift README.md
-          git commit -m "the market's archive through $(ls data/market | tail -1 | cut -c1-7): $V"
+          git add data package.json package-lock.json
+          if [ "$GREW" != "0" ]; then
+            git commit -m "the market's archive through $(ls data/market | tail -1 | cut -c1-7): $V"
+          else
+            git commit -m "$V"
+          fi
           git tag "v$V"
           git push origin HEAD "v$V"
           npm publish --provenance --access public
+
+  # A tag pushed by hand. The tags the job above pushes start no run (GitHub's own token starts none), and npm would
+  # have their version already anyway.
+  tag:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org", cache: npm }
+      - run: npm install -g npm@latest
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          V=$(node -p 'require("./package.json").version')
+          if [ "$TAG" != "v$V" ]; then
+            echo "::error::the tag $TAG is not package.json's version (v$V): nothing published"
+            exit 1
+          fi
+          if [ "$(npm view "exchange-rates-uy@$V" version 2>/dev/null)" = "$V" ]; then
+            echo "::notice::npm has $V already: nothing published"
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.publish == 'yes'
+        run: npm ci
+      # Its prepublishOnly checks it first: the types, the tests (every copy of the version agrees) and the build.
+      - if: steps.check.outputs.publish == 'yes'
+        run: npm publish --provenance --access public

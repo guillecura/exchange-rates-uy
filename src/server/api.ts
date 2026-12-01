@@ -2,11 +2,11 @@ import { BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
 import { marketCross, officialCross } from "../rates/convert.ts";
 import { MARKET_CREDIT, PAST_MARKET_CREDIT, marketCredit } from "../rates/market.ts";
 import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency } from "../rates/money.ts";
-import { backfill, localTime, marketFor, readMarket, readOfficial, type Schedule } from "./read.ts";
+import { backfill, localTime, marketChoices, marketFor, readMarket, readOfficial, type Schedule } from "./read.ts";
 import type { Sql } from "./sql.ts";
 import {
   currencies, freshest, history, officialOn, orderPairs, pairs, reversePair, runs, saveCurrency, savePair,
-  type Pair,
+  type HistoryDay, type Pair, type SeriesKind,
 } from "./store.ts";
 
 /**
@@ -39,6 +39,12 @@ export interface ApiOptions {
   maxAge: number;
   /** Who may read the public API; open to everybody without it. */
   access?: Access;
+  /** The `pastCurrencies` option: which currencies a past market day keeps (the rest is the archive's). */
+  pastCurrencies?: readonly string[];
+  /** A pair's history; read from the database as asked without it (`seriesCache` keeps it in memory). */
+  history?: (kind: SeriesKind, base: string, quote: string, from: string, to: string) => Promise<HistoryDay[]>;
+  /** Told when the admin API wrote readings (a reading now, a backfill), so what is kept in memory is read again. */
+  changed?: () => void;
 }
 
 /**
@@ -56,6 +62,14 @@ export interface Access {
   keys?: readonly string[];
 }
 
+/** Compares two strings in time that does not depend on where they differ. */
+export function same(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 /** Whether a request may read the API under `access`, and the origin to answer CORS with. */
 export function admitted(req: Request, access: Access | undefined): { ok: boolean; origin: string | null } {
   const origin = req.headers.get("origin");
@@ -64,7 +78,9 @@ export function admitted(req: Request, access: Access | undefined): { ok: boolea
   const listed = !!origin && (origin === own || (access.origins ?? []).includes(origin));
   const sameSite = req.headers.get("sec-fetch-site") === "same-origin";
   const given = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "") || req.headers.get("x-api-key") || "";
-  const keyed = !!given && (access.keys ?? []).some((k) => k.length === given.length && k === given);
+  // Every key is compared, each in constant time (`same`), so how long the answer takes says nothing of which or where.
+  let keyed = false;
+  if (given) for (const k of access.keys ?? []) keyed = same(k, given) || keyed;
   return { ok: listed || (!origin && sameSite) || keyed, origin: listed ? origin : null };
 }
 
@@ -107,11 +123,16 @@ export function describe(c: { iso: string; symbol?: string; active?: boolean }, 
   };
 }
 
-/** Each pair with its rate on `day` from both sources. */
-export async function pairRates(sql: Sql, list: readonly Pair[], day: string) {
-  const [official, market] = await Promise.all([officialOn(sql, day), marketFor(sql, day)]);
+/**
+ * Each pair with its rate on `day` from both sources: the market's from the first table that has both its currencies
+ * (`marketChoices`: the kept one, or the archive's for one a past day does not keep). `pastCurrencies` is the option's.
+ */
+export async function pairRates(sql: Sql, list: readonly Pair[], day: string, pastCurrencies?: readonly string[]) {
+  const wanted = [...new Set(list.flatMap((p) => [p.base, p.quote]))];
+  const [official, tables] = await Promise.all([officialOn(sql, day), marketChoices(sql, day, { currencies: wanted, pastCurrencies })]);
   return list.map((p) => {
     const o = official ? officialCross(official.perLocal, official.published, p.base, p.quote) : null;
+    const market = tables.find((t) => marketCross(t.perUsd, p.base, p.quote) !== null);
     const m = market ? marketCross(market.perUsd, p.base, p.quote) : null;
     return {
       pair: p.pair, base: p.base, quote: p.quote, favourite: p.favourite,
@@ -157,7 +178,7 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
       return reply({ currencies: (await currencies(sql)).map((c) => describe(c, lang)) }, 200, cache);
 
     case "/pairs":
-      return reply({ date: day, pairs: await pairRates(sql, await pairs(sql), day) }, 200, cache);
+      return reply({ date: day, pairs: await pairRates(sql, await pairs(sql), day, opts.pastCurrencies) }, 200, cache);
 
     case "/official": {
       const o = await officialOn(sql, day);
@@ -165,7 +186,7 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
     }
 
     case "/market": {
-      const m = await marketFor(sql, day);
+      const m = await marketFor(sql, day, { pastCurrencies: opts.pastCurrencies });
       return m ? reply({ date: day, day: m.day, perUsd: m.perUsd, base: "USD", source: m.source, credit: marketCredit(m.source) }, 200, cache) : refuse("no market table up to that day", 404);
     }
 
@@ -184,7 +205,7 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
         const rate = side === "mid" ? (s.buy + s.sell) / 2 : s[side];
         return reply({ amount, from, to, date: day, day: o.day, source, side, rate, result: amount * rate }, 200, cache);
       }
-      const m = await marketFor(sql, day);
+      const m = await marketFor(sql, day, { currencies: [from, to], pastCurrencies: opts.pastCurrencies });
       const rate = m ? marketCross(m.perUsd, from, to) : null;
       if (rate === null || !m) return refuse(`no market rate for ${from}/${to}`, 404);
       return reply({ amount, from, to, date: day, day: m.day, source, rate, result: amount * rate }, 200, cache);
@@ -203,7 +224,7 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
     const from = q("from") ?? shift(to, -30);
     if (!isDay(from) || !isDay(to) || from > to) return refuse("from and to are YYYY-MM-DD, from first");
     if (Date.parse(to) - Date.parse(from) > 3700 * 86_400_000) return refuse("ten years at most at once");
-    const days = await history(sql, source, base, quote, from, to);
+    const days = await (opts.history ?? ((k, b, q, f, t) => history(sql, k, b, q, f, t)))(source, base, quote, from, to);
     const credits = source === "market" ? { live: MARKET_CREDIT, past: PAST_MARKET_CREDIT } : undefined;
     return reply({ pair: `${base}/${quote}`, source, from, to, days, ...(credits ? { credits } : {}) }, 200, cache);
   }
@@ -227,7 +248,7 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
     const kept = await currencies(sql, true);
     const keptIso = new Set(kept.map((c) => c.iso));
     const all = await pairs(sql, true);
-    const rated = await pairRates(sql, all, today);
+    const rated = await pairRates(sql, all, today, opts.pastCurrencies);
     return json({
       currencies: kept.map((c) => ({ ...describe(c, lang), active: c.active, ownSymbol: c.symbol })),
       pairs: rated.map((r, i) => ({ ...r, active: all[i]!.active })),
@@ -287,13 +308,16 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
 
     case "read": {
       const [official, market] = await Promise.all([readOfficial(sql, today), readMarket(sql)]);
+      opts.changed?.();
       return json({ ok: !("error" in official) && !("error" in market), official, market });
     }
 
     case "backfill": {
       const to = body.to ?? today;
       if (!isDay(body.from) || !isDay(to) || body.from > to) return fail("from and to are YYYY-MM-DD, from first");
-      return json({ ok: true, ...(await backfill(sql, body.from, to)) });
+      const done = await backfill(sql, body.from, to);
+      opts.changed?.();
+      return json({ ok: true, ...done });
     }
 
     default:

@@ -35,6 +35,8 @@ export {
   type BcuReading,
 } from "./rates/bcu.ts";
 export {
-  MARKET_CREDIT, PAST_MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls, fetchMarket, forgetArchive, marketCredit, marketPairs, marketTable, pastMarketTable,
-  type MarketMonth, type MarketSource, type MarketTable,
+  MARKET_CREDIT, PAST_MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls, fetchMarket, floatingArchiveUrls, forgetArchive, marketCredit, marketPairs,
+  marketTable, pastMarketTable, plausibleTable, type MarketMonth, type MarketSource, type MarketTable, type PastMarketOptions,
 } from "./rates/market.ts";
+/** This package's version: the market's archive is read as this version shipped it. */
+export { VERSION } from "./version.ts";

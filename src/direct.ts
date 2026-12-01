@@ -4,8 +4,10 @@
  * exchange-rates-uy server of its own.
  *
  * The market's past days come from the package's own archive (`pastMarketTable`, back to 2 March 2024), a month per
- * request and kept in memory; the days after its newest month need a server. What it cannot do: the BCU from a browser (it allows
- * no other page to call it). The pairs and currencies are the ones it is given, not a panel's.
+ * request and kept in memory: this version's copy first, and the newest release's for a day this version's lacks
+ * (`floating`), since nothing here is kept for good; the days after the newest release's last day need a server. What
+ * it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies are the ones it
+ * is given, not a panel's.
  */
 import { BCU_CURRENCIES, BCU_PAGE, BCU_QUOTE, bcuBetween, bcuCode, bcuOn, type BcuReading } from "./rates/bcu.ts";
 import { marketCross, officialCross } from "./rates/convert.ts";
@@ -66,7 +68,8 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
       // ExchangeRate-API's own day wins, as on a server; before it, the archive.
       const t = await liveTable();
       if (t && date >= t.day) return t;
-      const past = await pastMarketTable(date).catch(() => null);
+      // This version's archive first; a day it lacks from the newest release's, each day only whole and plausible.
+      const past = await pastMarketTable(date, fetch, { floating: true }).catch(() => null);
       if (past) return past;
       throw new RatesError(404, `no market table for ${date}`);
     }

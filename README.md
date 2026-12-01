@@ -49,8 +49,8 @@ Neither replaces the other, and they are never averaged: an average of an offici
 ## What it does
 
 - **Reads both sources on a schedule**: the BCU at 10, 14 and 18 in Montevideo on working days and the market at 10 and 18 by default, or whatever you set. Each slot is claimed in the database before it is read, so restarts, several instances or a late trigger never read twice, and a slot missed while the server was down is read on its next tick.
-- **Keeps what the sources said, as they said it**: the bank's reading of each currency per day (with the dollar arbitrage it publishes) and the market's whole table per day (about 160 currencies).
-- **Answers any pair**. Official: what the bank published directly where it did, else a division through the peso with both spreads compounded, which is what going through it costs. Market: one column over another. A pair is computed when asked, so one added today has its whole history at once.
+- **Keeps what the sources said, as they said it**: the bank's reading of each currency per day (with the dollar arbitrage it publishes) and the market's table per day: whole (about 160 currencies) for the newest week, and before that only for the currencies of your pairs ([`pastCurrencies`](#the-markets-past)), since the package's archive has every other.
+- **Answers any pair**. Official: what the bank published directly where it did, else a division through the peso with both spreads compounded, which is what going through it costs. Market: one column over another. A pair is computed when asked, so one added today has its history at once (a market pair with a currency new to your pairs, once the ticks have kept its past: a few days).
 - **Serves an API** anybody may read from any origin, **a public page** with the pairs and a converter, and **a panel** to add currencies and pairs, retire, star and order them, read now, and load the bank's history back to 2018 or earlier.
 - **Writes rates the way people read them**: four digits that mean something (`40.08`, `0.0256`, `1592`), and money with its code, because `$` alone says nothing.
 
@@ -112,7 +112,7 @@ npx wrangler secret put ADMIN_TOKEN
 npx wrangler deploy
 ```
 
-The free plan is plenty. This is how [rates.whitebear.io](https://rates.whitebear.io) runs. See [`examples/cloudflare`](examples/cloudflare).
+See [`examples/cloudflare`](examples/cloudflare), and [Rate limits](#rate-limits) before it is public.
 
 ### On Supabase
 
@@ -205,9 +205,15 @@ Two more, behind a secret:
 - `POST /api/tick` (or `GET`), with `Authorization: Bearer <cronSecret or adminToken>`: reads whatever is due.
 - `GET`/`POST /api/admin`, with `Authorization: Bearer <adminToken>` (or your `authorize`): the panel's. The actions are `currency`, `pair`, `reverse`, `order`, `read` and `backfill` ([`src/server/api.ts`](src/server/api.ts)).
 
+A public request only reads the database, whatever day it asks for: what is kept is written by the ticks and the admin API (and the tables by the first request, which creates and migrates them).
+
+### Rate limits
+
+The package limits nobody: in front of a public deployment, put a rate-limit rule on `/api/*` per IP (Cloudflare's rate limiting rules or the Workers Rate Limiting binding, your load balancer's, your proxy's). A pair's history is answered from memory (each currency's days read once per instance, and again when a newer day is kept or ten minutes on; once its index is built, see [Upgrading](#upgrading)), but every other answer is read from your database, and a host that caps or bills the rows read per day (D1, for one) is spent by whoever asks most. Behind [`access`](#who-may-read-the-api) the answers are `private`, so no shared cache takes that load.
+
 ## The panel
 
-At `/admin`, on with an `adminToken` (or an `authorize` function). Add a currency by searching its code, name or country; add a pair from two kept ones; retire, star, reverse and order pairs; set a currency's own mark (`US$` beside the peso's `$`); read now; load the BCU's history from any day. It asks for the token once per tab, or opens straight away when `authorize` lets the request in (your own session cookie, an access proxy), which is how Whitebear's sits behind its own panel's sign-in.
+At `/admin`, on with an `adminToken` (or an `authorize` function). Add a currency by searching its code, name or country; add a pair from two kept ones; retire, star, reverse and order pairs; set a currency's own mark (`US$` beside the peso's `$`); read now; load the BCU's history from any day. It asks for the token once per tab, or opens straight away when `authorize` lets the request in (your own session cookie, an access proxy), so the panel can sit behind your own sign-in.
 
 ## Options
 
@@ -220,6 +226,8 @@ createExchangeRates({                 // exchangeRatesWorker({…}), serve({…}
   authorize: (req) => …,              // instead of the token: any check on the request
   cronSecret: "…",                    // the bearer a scheduler sends to /api/tick
   schedule: { … },                    // see above
+  pastMarketPerTick: 2,               // past market days each tick keeps (0: none)
+  pastCurrencies: ["EUR", …],         // whose market past is kept (every pair's by default; the dollar and the peso always)
   seed: { currencies: [...], pairs: [...] },
   page: { title, tagline, footer, lang: "es" },
   publicPage: true,                   // false: the API only
@@ -239,14 +247,14 @@ Open to everybody by default. With `access`, only:
 
 What a browser says about where a call comes from stops other web pages from using your API; a script can write those headers itself, so the keys are what really close it. Behind `access` the answers are `private` for caches, so no shared cache hands one caller's answer to another.
 
-`observe` is how you count usage, log or send metrics: it is told of each API request once it is answered (`{ at, route, method, status, ms, origin, referer, userAgent }`, the route without values: `pairs/history`, not `pairs/USD-UYU/history`) and the answer never waits for it. On a Worker it keeps running after the answer through `ctx.waitUntil`. rates.whitebear.io counts its API's use per day, endpoint and client this way.
+`observe` is how you count usage, log or send metrics: it is told of each API request once it is answered (`{ at, route, method, status, ms, origin, referer, userAgent }`, the route without values: `pairs/history`, not `pairs/USD-UYU/history`) and the answer never waits for it. On a Worker it keeps running after the answer through `ctx.waitUntil`. It is told of refused requests too (any 4xx: a bad date, a wrong key, an unknown path), and anybody can send those: count in memory or in a metrics service rather than with a database row per request.
 
 ## Connect an app
 
 One package, three clients, all in this repository, with the same calls and names (`official`, `market`, `pairs`, `currencies`, `history`, `convert`) and **two ways to answer them**:
 
-- **With a server**: give the client its address. It asks your exchange-rates-uy server, which keeps the history, the pairs you chose and the market's past days. This is how Whitebear's apps read [rates.whitebear.io](https://rates.whitebear.io).
-- **Without one**: give it nothing, or the pairs you want. It reads the BCU and the market itself, with the same arithmetic the server uses, and a market's past day from the package's archive (below). Nothing to deploy. What it cannot do alone: the market's days after the archive's newest month (a server keeps them), and the BCU from a web page (the bank lets no other site call it; on a phone, a server or a script it is fine).
+- **With a server**: give the client its address. It asks your exchange-rates-uy server, which keeps the history, the pairs you chose and the market's past days.
+- **Without one**: give it nothing, or the pairs you want. It reads the BCU and the market itself, with the same arithmetic the server uses, and a market's past day from the package's archive (below). Nothing to deploy. What it cannot do alone: the market's days after the newest release's archive (a server keeps them), and the BCU from a web page (the bank lets no other site call it; on a phone, a server or a script it is fine).
 
 | Platform | Install from this repository |
 | --- | --- |
@@ -326,12 +334,31 @@ Seven tables, prefixed (`rates_` by default), created and migrated by the server
 | --- | --- |
 | `currency`, `pair` | What you chose: the kept currencies (and their own marks), the pairs (order, starred, active). |
 | `official` | The bank's reading: one row per day and currency, buying and selling in pesos, and its published dollar arbitrage. |
-| `market` | The market's table: one row per day and currency, units per dollar. |
+| `market` | The market's table: one row per day and currency, units per dollar. Every currency for the newest week; before that, `pastCurrencies`' ([below](#the-markets-past)). |
 | `slot` | Which slot of each day was read, so none is read twice. |
 | `log` | Each reading and how it went (90 days). |
-| `meta` | How far the schema has migrated. |
+| `meta` | How far the schema has migrated, how far back the ticks have kept the market's past and for which currencies, the past days they could not keep yet, how far old whole tables have been cut down, and whether the indexes by currency and day are built. |
 
-Retiring a currency or a pair only hides it: the readings stay, and bringing it back brings its history back.
+Retiring a currency or a pair only hides it: the readings stay, and bringing it back brings its history back (a retired pair's currencies stay in the default `pastCurrencies`).
+
+A pair's history is answered from memory once the source's index by currency and day is built (below): each currency's days are read from the earliest day asked for on (that currency's rows and nothing else), any pair and range within them comes from there, and an earlier day asked for reads only the days missing. A range that ends long before the newest day (more than a month, and more than its own length) reads only its own days of a currency not in memory from its first day, and keeps nothing; the same currency asked that way again within ten minutes is read from that day on and kept, so repeats come from memory. An instance reads them again when the source keeps a newer day (it looks once a minute), ten minutes after it read them, or when a tick of its own kept or cut something, so however many history requests arrive, what the database is asked grows with the days asked for, not with the requests. Until the index is built, each history request reads its range by day, as it always did.
+
+### Upgrading
+
+An upgrade migrates on its first request. From 1.7.1 there is nothing to migrate, so that request writes nothing.
+
+`market` and `official` get an index by currency and day, so a pair's history reads its two currencies and not every currency of every day (on D1, a year of USD/UYU went from 58,560 rows read to 367). Building one writes an entry per row already kept, and D1's free plan allows 100,000 rows written a day, so it is not a migration: the ticks build each once its table has at most 25,000 rows (counted at most once per newest day; `meta` says when it is built), the market's once its old whole tables are cut down (below). An index already there is only written down. Until then a history reads its range by day, as before; a bank table kept for many currencies since 2018 may never be that small (every one the bank quotes, 34, is about 79,000 rows), and then reads by day for good, a few dozen rows a day asked.
+
+The market's past is kept only for `pastCurrencies` (every pair's, the dollar and the peso). A database from before has every currency of every day it kept: the ticks cut those tables down, a day per tick, oldest first from 2 March 2024 (no archive has a day before it, so one stays whole), and only a day the archive of the version running has itself. A day it lacks stays whole: for good when it is a gap in the archive, and until an upgrade when it comes after the archive's last day, so it keeps answering its own rates. Until a day is cut, it answers as before; after, a currency it no longer keeps is answered from the archive, on that very day. A pair's market history with a currency outside `pastCurrencies` keeps only the days still whole. Adding such a pair later (or the currency to `pastCurrencies`) has the ticks keep its past again, starting from the newest day.
+
+Measured on a local D1, from a 1.7.1 database (160,800 market rows, 11,630 of the bank's since 2018) at a 15-minute cron:
+
+| Day | Rows written | Of which |
+| --- | --- | --- |
+| The first | about 27,000 | 11,631 the bank's index, 14,784 the 96 days cut (154 rows deleted each) |
+| Each while cutting (about ten) | about 15,500 | 14,784 the days cut |
+| The one it ends | about 15,000 | 8,549 the market's index |
+| After | about 700 | the readings |
 
 ## Develop
 
@@ -344,6 +371,14 @@ swift test                            # the Swift client
 cd clients/kotlin && ./gradlew test   # the Kotlin client (JDK 17)
 ```
 
+A release is one number. `npm version minor` (or `patch`) bumps package.json, and its `version` script ([`scripts/version.ts`](scripts/version.ts)) writes the new one everywhere else it is kept: [`src/version.ts`](src/version.ts), the Swift and Kotlin clients' `Version` files, `build.gradle.kts`, `Package.swift` and this README. The server and every client read the market's archive at their own version, so the npm publish and the tag `v<version>` must carry it; `npm test` fails when a copy disagrees with package.json.
+
+npm takes the package only from [the archive's workflow](.github/workflows/archive.yml) (trusted publishing), which releases in three ways:
+
+- **Every month**, on its own: it adds the new days and publishes a patch, and nothing when no day was added.
+- **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`: it adds whatever days there are, bumps, commits, tags and publishes, even when no day was added.
+- **A tag pushed**: `npm version minor && git push --follow-tags` pushes the commit and its tag `v<version>`, and the workflow publishes that tag when package.json says the same version and npm does not have it yet.
+
 ## The market's past
 
 ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0) within about one percent of ExchangeRate-API's. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) that publishes the package when a month was added), and it is free to use as it is:
@@ -353,12 +388,14 @@ const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/m
 nov.days["2026-11-20"].UYU;   // pesos per dollar that day
 ```
 
-Every client and server reads a past day from there (jsDelivr, or the repository when a month is newer than the package), a month a request, kept in memory; nothing else is asked for the past. ExchangeRate-API's daily tables, which a server keeps, are not in the archive: its terms let you keep them, not publish them.
+Every client and server reads a past day from there at the version it runs (`exchange-rates-uy@<version>` on jsDelivr, or the repository's tag `v<version>` when jsDelivr fails), a month a request, kept in memory; nothing else is asked for the past. A server never reads a newer copy, since what it keeps it keeps for good. A client without a server keeps nothing, so for a day its version's archive does not have (a month after it, or the rest of a month the release was cut in) it reads the newest release's copy of that month (`@1`, or the repository's `main`). A day's table is taken only whole and plausible (the peso in it, every figure a finite number above zero); one that is not counts as missing. ExchangeRate-API's daily tables, which a server keeps, are not in the archive: its terms let you keep them, not publish them.
 
 A day before the server started reading the market, or one a reading missed, comes from the archive:
 
-- **A day asked for** (`/api/market?date=`, `convert`, `pairs`) is filled in at once and kept.
-- **The rest** is filled by the ticks, newest first, `pastMarketPerTick` days each (2 by default; 0 turns it off), so a pair's market history (`source=market`) reaches back to March 2024 within a week, with each day's `source`.
+- **A day asked for** (`/api/market?date=`, `convert`, `pairs`) is answered from the archive at once, and not kept: a reader's request writes nothing.
+- **The ticks** keep the past, newest first, `pastMarketPerTick` days each (2 by default; 0 turns it off), so a pair's market history (`source=market`) reaches back to March 2024 within a week, with each day's `source` (`live` when every figure it was worked out from is ExchangeRate-API's).
+- **Only for `pastCurrencies`**: each past day keeps the currencies of your pairs (retired ones too), the dollar and the peso, about five rows instead of 160, which is what keeps a free database's daily writes low (on D1, a past day kept costs about 15 rows written instead of 480: at the defaults and a 15-minute cron, about 3,000 a day for five days, then nothing). Today's table and the newest week's stay whole, for the converter; an older whole table is cut down to `pastCurrencies`, a day per tick, once the archive of the version running has that very day (until then it stays whole, so every currency still converts there with its own rate; a day after the archive's last waits for an upgrade). Any other currency on a past day (`/api/market?date=`, `convert`, `pairs`) is answered from the archive, never kept, so a day kept for a few currencies turns none away. A currency that joins them (a pair added) has the ticks start again from the newest day, adding its rows to the days already kept.
+- **A day the ticks could not keep** is listed (in `meta`) and asked for again: one whose archive could not be read, on the next ticks (`pastMarketPerTick` of them each); one the archive of the version running lacks, after an upgrade, which also looks again for every day since the ticks began that is not kept, a day a reading of the market missed among them. A day kept leaves the list.
 - A day the archive lacks answers the last one before it (within a week), with its own `day`. A day before 2024-03-02 has no market table: ask for the official rate there.
 
 ## Credits

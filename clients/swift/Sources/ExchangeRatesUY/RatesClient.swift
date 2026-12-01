@@ -3,7 +3,7 @@ import Foundation
 /// Exchange rates the same way in two modes, like the package's JavaScript and Kotlin clients:
 ///
 /// - With a server, `RatesClient(baseURL:key:)` asks an exchange-rates-uy server (github.com/guillecura/exchange-rates-uy),
-///   which keeps the history and the pairs: yours, or rates.whitebear.io with its key.
+///   which keeps the history and the pairs: yours, or one whose key you were given.
 /// - Without one, `RatesClient(pairs:)` reads the sources itself, the BCU and ExchangeRate-API, with the same arithmetic
 ///   (`Direct.swift`). The market's past days need a server: the source only gives today's.
 ///

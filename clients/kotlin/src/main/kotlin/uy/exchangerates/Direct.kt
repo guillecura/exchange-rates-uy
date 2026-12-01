@@ -11,7 +11,9 @@ import kotlinx.serialization.json.Json
  * The client without a server: the same calls, answered by reading the sources directly, with the same arithmetic as
  * the server and the JavaScript client (src/rates in the package): the BCU's SOAP service, one day or a range at a
  * time, and ExchangeRate-API's table; the market's past days (from 2 March 2024) from the package's own archive
- * (`data/market/YYYY-MM.json`), a month per request, kept. Blocking: [RatesClient] runs it on IO.
+ * (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest release's for a day
+ * this version's lacks. Blocking: [RatesClient] runs it on IO. [clock] is what the archive's months are kept by (a
+ * test's; the system's otherwise).
  */
 internal class Direct(
     pairs: List<String>,
@@ -20,6 +22,8 @@ internal class Direct(
     private val bcuUrl: String = BCU_URL,
     private val marketUrl: String = MARKET_URL,
     private val archiveUrls: (String) -> List<String> = ::archiveUrlsOf,
+    private val floatingUrls: (String) -> List<String> = ::floatingArchiveUrlsOf,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val pairs = pairs.mapNotNull { sides(it) }
     private val isos = (this.pairs.flatMap { listOf(it.first, it.second) } + currencies.map { it.uppercase() }).distinct()
@@ -43,12 +47,35 @@ internal class Direct(
         /** The market's past: the package's archive, a table a day since this one. */
         const val PAST_FROM = "2024-03-02"
         val PAST_CREDIT = Credit("exchange-rates-uy", "https://github.com/guillecura/exchange-rates-uy")
-        /** Where a month of the archive is read from, in order: the package as npm serves it, then the repository. */
+        /**
+         * Where a month of the archive is read from, in order: the package as npm serves it, then the repository's tag,
+         * both at this version ([PACKAGE_VERSION]), whose files never change.
+         */
         fun archiveUrlsOf(month: String) = listOf(
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@$PACKAGE_VERSION/data/market/$month.json",
+            "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/v$PACKAGE_VERSION/data/market/$month.json",
+        )
+
+        /**
+         * The newest release's copy (`@1` on npm, the repository's `main`), which grows every month: read only for a day
+         * [archiveUrlsOf] cannot give (its month lacks the day, or there is no such month: an app built before it).
+         * Nothing here is kept for good, and each day of it is still taken only whole and plausible ([plausible]).
+         */
+        fun floatingArchiveUrlsOf(month: String) = listOf(
             "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/$month.json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/$month.json",
         )
+
+        /**
+         * Whether a past day's table can be believed (the package's plausibleTable): the peso in it, the dollar one
+         * dollar, every figure finite and above zero. One that is not is refused whole.
+         */
+        fun plausible(perUsd: Map<String, Double>): Boolean =
+            "UYU" in perUsd && (perUsd["USD"] ?: 1.0) == 1.0 && perUsd.all { (iso, v) -> iso.length == 3 && iso.all { it in 'A'..'Z' } && v.isFinite() && v > 0 }
+
         private const val STALE_MILLIS = 6 * 3_600_000L
+        /** A month no copy could give is not asked for again before this long (as the package's `archivedDay`). */
+        private const val RETRY_MILLIS = 60_000L
         private val MONTEVIDEO: ZoneId = ZoneId.of("America/Montevideo")
         private val DAY = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
@@ -138,20 +165,38 @@ internal class Direct(
     @Serializable
     private data class ArchiveMonth(val month: String? = null, val days: Map<String, Map<String, Double>> = emptyMap())
 
-    /** The months of the archive read, kept; a month is read again after six hours when a day asked for is not in it. */
-    private val months = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<String, Map<String, Double>>>>()
+    /**
+     * The months of the archive read, kept, each copy on its own (this version's, the newest release's), with when each
+     * may be read again: one answered after six hours when a day asked for is not in it; one no copy could give (none has
+     * it yet, or the network failed) after a minute, so walking back a week or a history day by day costs its URLs once,
+     * not once a day. A month read again that cannot be read keeps the days it had.
+     */
+    private val months = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<String, Map<String, Double>>?>>()
 
+    /**
+     * [day]'s table, only plausible: from this version's copy of its month; when that lacks the day (or has no plausible
+     * table for it, or there is no such month), from the newest release's.
+     */
     private fun archived(day: String): Map<String, Double>? {
         val month = day.take(7)
-        months[month]?.let { (at, days) -> if (day in days || System.currentTimeMillis() - at < STALE_MILLIS) return days[day] }
-        for (url in archiveUrls(month)) {
+        return read(month, month, archiveUrls(month), day)?.takeIf { plausible(it) }
+            ?: read(month, "$month floating", floatingUrls(month), day)?.takeIf { plausible(it) }
+    }
+
+    private fun read(month: String, key: String, urls: List<String>, day: String): Map<String, Double>? {
+        val kept = months[key]
+        if (kept != null && (kept.second?.containsKey(day) == true || clock() < kept.first)) return kept.second?.get(day)
+        for (url in urls) {
             val (status, body) = runCatching { http(url, timeoutMillis) }.getOrNull() ?: continue
             val m = runCatching { json.decodeFromString<ArchiveMonth>(body) }.getOrNull()
             if (status != 200 || m?.month != month) continue
-            months[month] = System.currentTimeMillis() to m.days
+            months[key] = clock() + STALE_MILLIS to m.days
             return m.days[day]
         }
-        return null
+        // Nothing read: the days it had (or another read of it got meanwhile) still answer; asked for again in a minute.
+        val had = months[key]?.second ?: kept?.second
+        months[key] = clock() + RETRY_MILLIS to had
+        return had?.get(day)
     }
 
     /** A past day's table from the archive: that day's, or the last one before it within a week (it lacks a few days). */
@@ -160,7 +205,7 @@ internal class Direct(
         for (back in 0L until 7L) {
             val d = shift(day, -back)
             if (d < PAST_FROM) break
-            archived(d)?.takeIf { "UYU" in it }?.let { return d to (it + ("USD" to 1.0)) }
+            archived(d)?.let { return d to (it + ("USD" to 1.0)) }
         }
         throw RatesException(404, "no market table for $day")
     }

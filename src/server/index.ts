@@ -12,8 +12,9 @@
  * `Request`/`Response` (Vercel, Netlify, Deno, Bun, Supabase's Edge Functions)
  * holds `fetch` as it is; the README has each one.
  */
-import { handleApi, type Access } from "./api.ts";
+import { handleApi, same, type Access } from "./api.ts";
 import { DEFAULT_SCHEDULE, backfill, readMarket, readOfficial, tick, localTime, type Schedule } from "./read.ts";
+import { seriesCache } from "./series.ts";
 import { migrate, withTables, type Sql } from "./sql.ts";
 import { seed } from "./store.ts";
 import { adminPage, pickLang, publicPage, type PageOptions } from "./ui.ts";
@@ -23,7 +24,7 @@ export type { Access } from "./api.ts";
 export type { Schedule } from "./read.ts";
 export type { PageOptions } from "./ui.ts";
 export { DEFAULT_SCHEDULE } from "./read.ts";
-export { MIGRATIONS, migrate, withTables } from "./sql.ts";
+export { ISO_DAY_INDEXES, MIGRATIONS, migrate, withTables } from "./sql.ts";
 
 export interface ExchangeRatesOptions {
   /** The database (`exchange-rates-uy/sqlite`, `/d1`, `/postgres`). */
@@ -48,10 +49,21 @@ export interface ExchangeRatesOptions {
   schedule?: Schedule;
   /**
    * How many of the market's past days each tick fills in, newest first, back to 2 March 2024 (`fillPastMarket`); 0
-   * turns it off. 2 by default: each day is a table of every currency (about 160 rows), which keeps a free database's
-   * daily writes low, and the past is complete within a week. A day asked for before then is filled in at once.
+   * turns it off. 2 by default: the past is complete within a week. A day asked for before then is answered from the
+   * archive, not kept: only the ticks write the past. A day they could not keep is asked for again (`fillPastMarket`):
+   * up to as many again per tick while the archive could not be read, and after an upgrade if the archive lacked it.
    */
   pastMarketPerTick?: number;
+  /**
+   * The currencies whose market past is kept (each past day's rows): every pair's by default, retired ones too, and
+   * always the dollar and the peso. A pair's market history reads only what is kept, so it reaches back for these;
+   * any other currency's past day (`/market?date=`, `convert`, `pairs`) is answered from the archive, never kept.
+   * Today's table and the last week's are kept whole (every currency), for the converter; an older whole table is
+   * cut down to these, a day per tick, once the archive of the version running has that very day (`prunePastMarket`;
+   * a day after the archive's end stays whole until an upgrade). A currency added here (or a pair added with a new one)
+   * has its past filled in by the ticks.
+   */
+  pastCurrencies?: readonly string[];
   /** What a new, empty database starts with; the panel and the admin API change it after. */
   seed?: { currencies: readonly string[]; pairs: readonly string[] };
   /** The pages' title, tagline, footer and language. */
@@ -68,6 +80,8 @@ export interface ExchangeRatesOptions {
   /**
    * Told of every API request once it is answered: which endpoint, how it went, how long it took and who asked
    * (`Origin`, `Referer`, `User-Agent`, as sent). For usage counts, logs, metrics. Never waited on by the answer.
+   * Refused requests (any 4xx: a bad date, a wrong key, an unknown path) are told too, and anybody can send those: a
+   * row written for each is a write anybody can cause.
    */
   observe?: (event: ApiEvent) => void | Promise<void>;
 }
@@ -90,14 +104,6 @@ export const DEFAULT_SEED = {
   pairs: ["USD/UYU", "EUR/UYU", "EUR/USD", "USD/ARS", "USD/BRL"],
 } as const;
 
-/** Compares two strings in time that does not depend on where they differ. */
-function same(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
 const bearer = (req: Request) => (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
 
 export function createExchangeRates(o: ExchangeRatesOptions) {
@@ -114,7 +120,20 @@ export function createExchangeRates(o: ExchangeRatesOptions) {
   const authorize = o.authorize ?? isAdmin;
   const mayTick = async (req: Request) => (!!o.cronSecret && !!bearer(req) && same(bearer(req), o.cronSecret)) || isAdmin(req) || (!!o.authorize && (await o.authorize(req)));
   const adminOn = Boolean(o.adminToken || o.authorize);
-  const runTick = (now = new Date()) => prepare().then(() => tick(sql, now, schedule, o.pastMarketPerTick ?? 2));
+  // A pair's history from memory, each currency read again when the database changed, or every few minutes.
+  const series = seriesCache(sql);
+  // Forgotten when a tick kept or cut something (most ticks do neither), or failed partway.
+  const runTick = (now = new Date()) =>
+    prepare().then(() => tick(sql, now, schedule, o.pastMarketPerTick ?? 2, o.pastCurrencies)).then(
+      (done) => {
+        if (done.length) series.clear();
+        return done;
+      },
+      (e: unknown) => {
+        series.clear();
+        throw e;
+      },
+    );
 
   /** The endpoint a path is, without its values (`/api/pairs/USD-UYU/history` is `pairs/history`). */
   const route = (path: string) => {
@@ -129,7 +148,10 @@ export function createExchangeRates(o: ExchangeRatesOptions) {
     const started = Date.now();
     await prepare();
     const url = new URL(req.url);
-    const api = await handleApi(req, sql, { base, schedule, authorize, mayTick, tick: () => runTick(), maxAge: o.maxAge ?? 300, access: o.access });
+    const api = await handleApi(req, sql, {
+      base, schedule, authorize, mayTick, tick: () => runTick(), maxAge: o.maxAge ?? 300, access: o.access,
+      pastCurrencies: o.pastCurrencies, history: series.history, changed: series.clear,
+    });
     if (api) {
       if (o.observe && req.method !== "OPTIONS") {
         const told = Promise.resolve()
@@ -156,12 +178,20 @@ export function createExchangeRates(o: ExchangeRatesOptions) {
     async read() {
       await prepare();
       const today = localTime(new Date(), schedule.timeZone).day;
-      return { official: await readOfficial(sql, today), market: await readMarket(sql) };
+      try {
+        return { official: await readOfficial(sql, today), market: await readMarket(sql) };
+      } finally {
+        series.clear();
+      }
     },
     /** The bank's history between two days (see `backfill`). */
     async backfill(from: string, to: string, budget = Infinity) {
       await prepare();
-      return backfill(sql, from, to, budget);
+      try {
+        return await backfill(sql, from, to, budget);
+      } finally {
+        series.clear();
+      }
     },
   };
 }

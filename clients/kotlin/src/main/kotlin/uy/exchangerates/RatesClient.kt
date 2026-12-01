@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
  * Exchange rates the same way in two modes, like the package's JavaScript and Swift clients:
  *
  * - With a server, `RatesClient(baseUrl, key)` asks an exchange-rates-uy server (github.com/guillecura/exchange-rates-uy),
- *   which keeps the history and the pairs: yours, or rates.whitebear.io with its key.
+ *   which keeps the history and the pairs: yours, or one whose key you were given.
  * - Without one, `RatesClient.direct(pairs)` reads the sources itself, the BCU and ExchangeRate-API, with the same
  *   arithmetic ([Direct]). The market's past days need a server: the source only gives today's.
  *

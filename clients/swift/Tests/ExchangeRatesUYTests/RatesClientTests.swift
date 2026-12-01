@@ -125,4 +125,144 @@ final class RatesClientTests: XCTestCase {
         let currencies = try await rates.currencies(lang: "es")
         XCTAssertEqual(currencies.map(\.iso), ["USD", "UYU", "EUR"])
     }
+
+    func testTheArchiveAtThisVersion() {
+        XCTAssertEqual(Direct.archiveURLs("2026-11").map(\.absoluteString), [
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@\(Direct.version)/data/market/2026-11.json",
+            "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/v\(Direct.version)/data/market/2026-11.json",
+        ])
+        XCTAssertTrue(Direct.plausible(["USD": 1, "UYU": 40, "EUR": 0.9]))
+        XCTAssertFalse(Direct.plausible(["USD": 1, "EUR": 0.9]), "no peso")
+        XCTAssertFalse(Direct.plausible(["UYU": 40, "EUR": -0.9]))
+        XCTAssertFalse(Direct.plausible(["UYU": 40, "EUR": .infinity]))
+        XCTAssertFalse(Direct.plausible(["UYU": 40, "EUR": .nan]))
+        XCTAssertFalse(Direct.plausible(["UYU": 40, "USD": 2]))
+        XCTAssertFalse(Direct.plausible(["UYU": 40, "eur": 0.9]))
+    }
+
+    func testAnImplausiblePastDayCountsAsMissing() async throws {
+        var asked: [String] = []
+        Stub.answer = { req in
+            if let url = req.url?.absoluteString, url.contains("/data/market/") {
+                asked.append(url)
+                return (200, #"{"base":"USD","month":"2026-11","days":{"2026-11-20":{"USD":1,"UYU":40.2,"EUR":0.9},"2026-11-21":{"USD":1,"EUR":0.9},"2026-11-22":{"USD":1,"UYU":40.22,"EUR":-0.9}}}"#)
+            }
+            return (200, #"{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"#)
+        }
+        let rates = direct()
+        let past = try await rates.market(date: "2026-11-22")
+        XCTAssertEqual(past.day, "2026-11-20", "the 22nd has a negative, the 21st no peso: the 20th answers")
+        XCTAssertEqual(past.perUsd["UYU"], 40.2)
+        XCTAssertEqual(asked, [Direct.archiveURLs("2026-11")[0], Direct.floatingArchiveURLs("2026-11")[0]].map(\.absoluteString),
+                       "this version's copy, then the newest release's for the days it does not believe: each read once")
+    }
+
+    func testAMonthThisVersionLacksComesFromTheNewestRelease() async throws {
+        var asked: [String] = []
+        Stub.answer = { req in
+            if let url = req.url?.absoluteString, url.contains("/data/market/") {
+                asked.append(url)
+                if url.contains("@\(Direct.version)/") || url.contains("/v\(Direct.version)/") { return (404, "not found") }
+                return (200, #"{"base":"USD","month":"2026-10","days":{"2026-10-19":{"USD":1,"UYU":40.19},"2026-10-20":{"USD":1,"UYU":40.2,"EUR":-1}}}"#)
+            }
+            return (200, #"{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"#)
+        }
+        let rates = direct()
+        let past = try await rates.market(date: "2026-10-20")
+        XCTAssertEqual(past.day, "2026-10-19", "the newest release's copy, each day still only plausible")
+        XCTAssertEqual(past.perUsd["UYU"], 40.19)
+        XCTAssertEqual(asked, (Direct.archiveURLs("2026-10") + Direct.floatingArchiveURLs("2026-10").prefix(1)).map(\.absoluteString))
+        XCTAssertEqual(Direct.floatingArchiveURLs("2026-10").map(\.absoluteString), [
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/2026-10.json",
+            "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json",
+        ])
+    }
+
+    func testADayThisVersionsMonthLacksComesFromTheNewestReleasesCopyOfIt() async throws {
+        var asked: [String] = []
+        Stub.answer = { req in
+            if let url = req.url?.absoluteString, url.contains("/data/market/") {
+                asked.append(url)
+                // This version's October was cut on the 9th; the newest release's has the whole month (the 20th not plausible).
+                let own = url.contains("@\(Direct.version)/") || url.contains("/v\(Direct.version)/")
+                let days = (1...(own ? 9 : 31)).map { d in
+                    #""2026-10-\#(String(format: "%02d", d))":{"USD":1,"UYU":\#(40 + Double(d) / 100),"EUR":\#(d == 20 ? -1 : 0.9)}"#
+                }.joined(separator: ",")
+                return (200, #"{"base":"USD","month":"2026-10","days":{\#(days)}}"#)
+            }
+            return (200, #"{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"#)
+        }
+        let rates = direct()
+        let late = try await rates.market(date: "2026-10-20")
+        XCTAssertEqual(late.day, "2026-10-19", "the 20th is not plausible: the newest release's 19th")
+        XCTAssertEqual(late.perUsd["UYU"]!, 40.19, accuracy: 1e-9)
+        let last = try await rates.market(date: "2026-10-31")
+        XCTAssertEqual(last.day, "2026-10-31")
+        let early = try await rates.market(date: "2026-10-05")
+        XCTAssertEqual(early.perUsd["UYU"]!, 40.05, accuracy: 1e-9, "a day this version has: its own")
+        XCTAssertEqual(asked, [Direct.archiveURLs("2026-10")[0], Direct.floatingArchiveURLs("2026-10")[0]].map(\.absoluteString), "each copy read once")
+    }
+
+    final class Clock: @unchecked Sendable { var now = Date() }
+
+    func testAMonthReadAgainThatCannotBeReadKeepsItsDays() async throws {
+        var asked: [String] = []
+        var down = false
+        Stub.answer = { req in
+            if let url = req.url?.absoluteString, url.contains("/data/market/") {
+                asked.append(url)
+                if down { return (503, "") }
+                return (200, #"{"base":"USD","month":"2025-12","days":{"2025-12-09":{"USD":1,"UYU":40.09},"2025-12-11":{"USD":1,"UYU":40.11}}}"#)
+            }
+            return (200, #"{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"#)
+        }
+        let clock = Clock()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Stub.self]
+        let d = Direct(pairs: ["USD/UYU"], currencies: [], session: URLSession(configuration: config), now: { clock.now })
+        let first = try await d.market(date: "2025-12-11")
+        XCTAssertEqual(first.perUsd["UYU"], 40.11)
+        XCTAssertEqual(asked.count, 1)
+        // Seven hours on, offline: the 10th (not in the month) reads it again, which fails; its days still answer.
+        clock.now += 7 * 3600
+        down = true
+        let offline = try await d.market(date: "2025-12-10")
+        XCTAssertEqual(offline.day, "2025-12-09")
+        XCTAssertEqual(asked.count, 5, "this version's two and the newest release's two, once")
+        let kept = try await d.market(date: "2025-12-11")
+        XCTAssertEqual(kept.perUsd["UYU"], 40.11)
+        let again = try await d.market(date: "2025-12-10")
+        XCTAssertEqual(again.day, "2025-12-09")
+        XCTAssertEqual(asked.count, 5, "not again within the minute")
+        clock.now += 61
+        down = false
+        let later = try await d.market(date: "2025-12-10")
+        XCTAssertEqual(later.day, "2025-12-09")
+        XCTAssertEqual(asked.count, 7, "a minute later, read again")
+    }
+
+    func testAMonthNoCopyHasIsAskedForOnceAMinute() async throws {
+        var asked: [String] = []
+        Stub.answer = { req in
+            if let url = req.url?.absoluteString, url.contains("/data/market/") {
+                asked.append(url)
+                return (404, "not found")
+            }
+            return (200, #"{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"#)
+        }
+        let rates = direct()
+        for date in ["2026-10-20", "2026-10-21"] {
+            do {
+                _ = try await rates.market(date: date)
+                XCTFail("no copy has October")
+            } catch let e as RatesError {
+                XCTAssertEqual(e.status, 404)
+            }
+        }
+        // A week walked back twice, all in October: its four URLs once, not once a day.
+        XCTAssertEqual(asked, (Direct.archiveURLs("2026-10") + Direct.floatingArchiveURLs("2026-10")).map(\.absoluteString))
+        let days = try await rates.history("USD/UYU", from: "2026-10-01", to: "2026-10-31", source: .market)
+        XCTAssertEqual(days, [])
+        XCTAssertEqual(asked.count, 8, "September once more, October still remembered")
+    }
 }

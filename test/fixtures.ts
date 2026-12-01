@@ -1,4 +1,6 @@
+import type { PGlite } from "@electric-sql/pglite";
 import { forgetArchive } from "../src/rates/market.ts";
+import type { PostgresJsLike } from "../src/postgres.ts";
 
 /** The two sources as their answers look, for a fake `fetch`. */
 export const dato = (moneda: number, fecha: string, tcc: number, tcv: number, arb?: number) =>
@@ -42,4 +44,37 @@ export function fakeFetch(bcu: (body: string) => string, market: () => unknown, 
     return real(input, init);
   }) as typeof fetch;
   return () => { globalThis.fetch = real; };
+}
+
+/** Postgres's json and jsonb, whose values postgres.js encodes itself. */
+const JSON_TYPES = new Set([114, 3802]);
+
+/**
+ * postgres.js (`postgresJsSql`) over PGlite, binding values as postgres.js does: it asks Postgres what each parameter is
+ * and runs `JSON.stringify` on a value bound where Postgres takes json or jsonb (`cast(? as jsonb)`), a string included,
+ * which then arrives as a JSON string rather than the list it spells. Transactions are `begin`/`commit` on the same
+ * connection.
+ */
+export function postgresJsOver(pg: PGlite): PostgresJsLike {
+  const js: PostgresJsLike = {
+    async unsafe(text, values = []) {
+      await pg.waitReady;
+      const { queryParams } = await pg.describeQuery(text);
+      const bound = values.map((v, i) => (JSON_TYPES.has(queryParams[i]?.dataTypeID ?? 0) ? JSON.stringify(v) : v));
+      const r = await pg.query<Record<string, unknown>>(text, bound);
+      return Object.assign([...r.rows], { count: r.affectedRows ?? 0 });
+    },
+    async begin(fn) {
+      await pg.query("begin");
+      try {
+        const out = await fn(js);
+        await pg.query("commit");
+        return out;
+      } catch (e) {
+        await pg.query("rollback");
+        throw e;
+      }
+    },
+  };
+  return js;
 }

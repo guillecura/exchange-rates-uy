@@ -42,9 +42,10 @@ export function withTables(sql: Sql, prefix: string): Sql {
  *
  * What is kept is what the sources said and nothing derived from it: the bank's
  * reading of each currency per day (`{official}`) and the market's table per day
- * (`{market}`). A pair is arithmetic on those, done when it is asked for, so a pair
- * added today has its whole history at once and turning one around is swapping its
- * two sides.
+ * (`{market}`: whole for the newest days, the past only for `pastCurrencies`). A pair
+ * is arithmetic on those, done when it is asked for, so a pair added today has its
+ * history at once (the market's past, once the ticks keep it for a new currency) and
+ * turning one around is swapping its two sides.
  */
 export const MIGRATIONS: readonly string[] = [
   `create table if not exists {currency} (
@@ -96,6 +97,36 @@ export const MIGRATIONS: readonly string[] = [
   `update {official} set usd = 1.0 / usd
     where usd is not null and usd > 0 and iso not in ('USD', 'EUR', 'GBP', 'AUD', 'NZD', 'XDR', 'UP', 'UI')`,
 ];
+
+/**
+ * The (iso, day) indexes a pair's history reads by: its two currencies' rows and nothing else, where the (day, iso) key
+ * reads every currency of every day in the range (about 160 rows a day for a whole market table). They are not in
+ * `MIGRATIONS`, which run on a request before it is answered: building one writes an entry per row already kept, and a
+ * free D1 counts each as a row written (100,000 a day), so a market table kept whole for years would spend more than a
+ * day's on its first request. The ticks build each once that is cheap (`indexWhenSmall`), and `{meta}` says so
+ * (`market_index`, `official_index`); until then a history reads by the day's key, as it always did.
+ */
+export const ISO_DAY_INDEXES = {
+  market: `create index if not exists {market}_iso_day on {market} (iso, day)`,
+  official: `create index if not exists {official}_iso_day on {official} (iso, day)`,
+} as const;
+
+/** Whether `ISO_DAY_INDEXES`' index of `table` is in the database (made by an earlier build, or by hand). */
+export async function hasIsoDayIndex(sql: Sql, table: keyof typeof ISO_DAY_INDEXES): Promise<boolean> {
+  const [row] = sql.dialect === "postgres"
+    ? await sql.all<{ found: boolean }>(`select to_regclass('{${table}}_iso_day') is not null as found`)
+    : await sql.all<{ found: number }>(`select count(*) as found from sqlite_master where type = 'index' and name = '{${table}}_iso_day' collate nocase`);
+  return Boolean(row && (row.found === true || Number(row.found) > 0));
+}
+
+/**
+ * A list of values bound as one parameter, `JSON.stringify(list)`: `iso not in (${valuesOf(sql)})`. D1 binds at most a
+ * hundred parameters a statement, so a list of any length goes as one. On Postgres the parameter is text, made jsonb in
+ * the statement: a parameter Postgres takes for jsonb is encoded again by a driver that encodes json itself (postgres.js
+ * sends the list as a JSON string, which has no elements).
+ */
+export const valuesOf = (sql: Pick<Sql, "dialect">) =>
+  sql.dialect === "postgres" ? "select jsonb_array_elements_text(cast(cast(? as text) as jsonb))" : "select value from json_each(?)";
 
 /** Brings a database up to the last entry of `MIGRATIONS`. Safe to call on every start. */
 export async function migrate(sql: Sql): Promise<void> {

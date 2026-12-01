@@ -85,7 +85,7 @@ class RatesClientTest {
 
     private fun direct(): RatesClient {
         val root = "http://127.0.0.1:${server.address.port}"
-        return RatesClient.direct(Direct(listOf("USD/UYU", "EUR/USD"), emptyList(), 15_000, "$root/bcu", "$root/market", { listOf("$root/archive/$it") }))
+        return RatesClient.direct(Direct(listOf("USD/UYU", "EUR/USD"), emptyList(), 15_000, "$root/bcu", "$root/market", { listOf("$root/archive/$it") }, { emptyList() }))
     }
 
     @Test fun directOfficialAndPairs() = runBlocking {
@@ -116,4 +116,141 @@ class RatesClientTest {
         assertEquals(404, assertFailsWith<RatesException> { rates.market("2020-01-01") }.status)
         assertEquals(listOf("USD", "UYU", "EUR"), rates.currencies("es").map { it.iso })
     }
+
+    @Test fun theArchiveAtThisVersion() {
+        assertEquals(
+            listOf(
+                "https://cdn.jsdelivr.net/npm/exchange-rates-uy@$PACKAGE_VERSION/data/market/2026-11.json",
+                "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/v$PACKAGE_VERSION/data/market/2026-11.json",
+            ),
+            Direct.archiveUrlsOf("2026-11"),
+        )
+        assertEquals(true, Direct.plausible(mapOf("USD" to 1.0, "UYU" to 40.0, "EUR" to 0.9)))
+        assertEquals(false, Direct.plausible(mapOf("USD" to 1.0, "EUR" to 0.9)), "no peso")
+        assertEquals(false, Direct.plausible(mapOf("UYU" to 40.0, "EUR" to -0.9)))
+        assertEquals(false, Direct.plausible(mapOf("UYU" to 40.0, "EUR" to Double.POSITIVE_INFINITY)))
+        assertEquals(false, Direct.plausible(mapOf("UYU" to 40.0, "USD" to 2.0)))
+    }
+
+    /** The archive's URLs answered from here: [status] decides each path's status; every path asked is in [asked]. */
+    private fun archive(status: (String) -> Int, month: String): MutableList<String> {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.removeContext("/")
+        server.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            val (code, body) = if (path.startsWith("/archive/")) {
+                asked.add(path)
+                status(path) to """{"base":"USD","month":"$month","days":{"$month-19":{"USD":1,"UYU":40.19},"$month-20":{"USD":1,"UYU":40.2,"EUR":-1}}}"""
+            } else {
+                200 to """{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"""
+            }
+            val bytes = body.toByteArray()
+            ex.sendResponseHeaders(code, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        return asked
+    }
+
+    /** This version's copy of the archive at [pinned], the newest release's at [floating] (under `/archive/`), kept by [clock]. */
+    private fun direct(
+        pinned: (String) -> List<String>,
+        floating: (String) -> List<String>,
+        clock: () -> Long = System::currentTimeMillis,
+    ): Direct {
+        val root = "http://127.0.0.1:${server.address.port}"
+        return Direct(
+            listOf("USD/UYU"), emptyList(), 15_000, "$root/bcu", "$root/market",
+            { m -> pinned(m).map { "$root/archive/$it" } }, { m -> floating(m).map { "$root/archive/$it" } }, clock,
+        )
+    }
+
+    @Test fun aMonthThisVersionLacksComesFromTheNewestRelease() = runBlocking {
+        val asked = archive({ if (it.contains("/pinned/")) 404 else 200 }, "2026-10")
+        val rates = RatesClient.direct(direct({ listOf("pinned/npm/$it", "pinned/tag/$it") }, { listOf("floating/npm/$it", "floating/main/$it") }))
+        val past = rates.market("2026-10-20")
+        assertEquals("2026-10-19", past.day, "the newest release's copy, each day still only plausible")
+        assertEquals(40.19, past.perUsd["UYU"])
+        assertEquals(listOf("/archive/pinned/npm/2026-10", "/archive/pinned/tag/2026-10", "/archive/floating/npm/2026-10"), asked.toList())
+        assertEquals(
+            listOf(
+                "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/2026-10.json",
+                "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json",
+            ),
+            Direct.floatingArchiveUrlsOf("2026-10"),
+        )
+    }
+
+    @Test fun aDayThisVersionsMonthLacksComesFromTheNewestReleasesCopyOfIt() = runBlocking {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.removeContext("/")
+        server.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            val body = if (path.startsWith("/archive/")) {
+                asked.add(path)
+                // This version's October was cut on the 9th; the newest release's has the whole month (the 20th not plausible).
+                val days = (1..(if (path.contains("/pinned/")) 9 else 31)).joinToString(",") {
+                    "\"2026-10-%02d\":{\"USD\":1,\"UYU\":%s,\"EUR\":%s}".format(it, 40 + it / 100.0, if (it == 20) "-1" else "0.9")
+                }
+                """{"base":"USD","month":"2026-10","days":{$days}}"""
+            } else {
+                """{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"""
+            }
+            val bytes = body.toByteArray()
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        val rates = RatesClient.direct(direct({ listOf("pinned/$it") }, { listOf("floating/$it") }))
+        val late = rates.market("2026-10-20")
+        assertEquals("2026-10-19", late.day, "the 20th is not plausible: the newest release's 19th")
+        assertEquals(40.19, late.perUsd["UYU"]!!, 1e-9)
+        assertEquals("2026-10-31", rates.market("2026-10-31").day)
+        assertEquals(40.05, rates.market("2026-10-05").perUsd["UYU"]!!, 1e-9, "a day this version has: its own")
+        assertEquals(listOf("/archive/pinned/2026-10", "/archive/floating/2026-10"), asked.toList(), "each copy read once")
+    }
+
+    @Test fun aMonthReadAgainThatCannotBeReadKeepsItsDays() = runBlocking {
+        var down = false
+        var now = 1_000_000L
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.removeContext("/")
+        server.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            val (code, body) = if (path.startsWith("/archive/")) {
+                asked.add(path)
+                if (down) 503 to "" else 200 to """{"base":"USD","month":"2025-12","days":{"2025-12-09":{"USD":1,"UYU":40.09},"2025-12-11":{"USD":1,"UYU":40.11}}}"""
+            } else {
+                200 to """{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"""
+            }
+            val bytes = body.toByteArray()
+            ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        val d = direct({ listOf("pinned/npm/$it", "pinned/tag/$it") }, { listOf("floating/$it") }) { now }
+        assertEquals(40.11, d.market("2025-12-11").perUsd["UYU"])
+        assertEquals(1, asked.size)
+        // Seven hours on, offline: the 10th (not in the month) reads it again, which fails; its days still answer.
+        now += 7 * 3_600_000L
+        down = true
+        assertEquals("2025-12-09", d.market("2025-12-10").day)
+        assertEquals(4, asked.size, "this version's two and the newest release's one, once")
+        assertEquals(40.11, d.market("2025-12-11").perUsd["UYU"])
+        assertEquals("2025-12-09", d.market("2025-12-10").day)
+        assertEquals(4, asked.size, "not again within the minute")
+        now += 61_000L
+        down = false
+        assertEquals("2025-12-09", d.market("2025-12-10").day)
+        assertEquals(6, asked.size, "a minute later, read again")
+    }
+
+    @Test fun aMonthNoCopyHasIsAskedForOnceAMinute() = runBlocking {
+        val asked = archive({ 404 }, "2026-10")
+        val rates = RatesClient.direct(direct({ listOf("pinned/$it") }, { listOf("floating/$it") }))
+        assertEquals(404, assertFailsWith<RatesException> { rates.market("2026-10-20") }.status)
+        assertEquals(404, assertFailsWith<RatesException> { rates.market("2026-10-21") }.status)
+        // A week walked back twice, all in October: its URLs once, not once a day.
+        assertEquals(listOf("/archive/pinned/2026-10", "/archive/floating/2026-10"), asked.toList())
+        assertEquals(emptyList<HistoryDay>(), rates.history("USD/UYU", from = "2026-10-01", to = "2026-10-31", source = Source.MARKET))
+        assertEquals(4, asked.size, "September once more, October still remembered")
+    }
 }
+
