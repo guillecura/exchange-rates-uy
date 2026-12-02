@@ -1,0 +1,40 @@
+---
+name: exchange-rates-uy
+description: Add Uruguay's exchange rates to a project with the exchange-rates-uy package (the BCU's official rate and the market rate, any pair, an API, a page and a panel), or read them from an app with its JavaScript, Swift or Kotlin client. Use when the user needs Uruguayan peso rates, the BCU's rates, currency conversion in UYU, or rate history.
+---
+
+# exchange-rates-uy
+
+Uruguay's exchange rates on the project's own backend: the official rate (Banco Central del Uruguay, buying and
+selling, every working day) and the market rate (every currency, every day, its past since March 2024 from the archive
+the package ships). No API keys, zero dependencies. The full manual is the package's README:
+`node_modules/exchange-rates-uy/README.md`, or https://whitebear.io/en/oss/exchange-rates-uy/docs. Read the section you
+need there before writing code.
+
+## First decide: a server, or a client alone
+
+- **A server** keeps the history, the chosen pairs and the market's days after the latest release. Run it with
+  `npx exchange-rates-uy serve` (Node, SQLite file), Docker, `exchange-rates-uy/worker` (Cloudflare D1),
+  `exchange-rates-uy/lambda`, or `createExchangeRates(…).fetch` anywhere that takes a `Request → Response`
+  (Supabase Edge Functions, Vercel, Deno, Bun). Databases: `exchange-rates-uy/sqlite`, `/postgres`, `/d1`.
+- **A client alone** (`createRatesClient({ pairs })` with no `baseUrl`) reads the BCU and the market itself. It can't
+  read the BCU from a web page (the bank allows no other site), so a browser app needs a server.
+
+## Clients
+
+| Platform | Install |
+| --- | --- |
+| JS and TS (Deno, Node, Workers, browsers) | `exchange-rates-uy/client`: `createRatesClient({ baseUrl, key })` |
+| iOS, macOS | Swift Package Manager, `https://github.com/guillecura/exchange-rates-uy`: `RatesClient(baseURL:key:)` |
+| Android, JVM | JitPack `com.github.guillecura:exchange-rates-uy:<tag>`: `RatesClient(url, key = …)` |
+
+Calls are the same everywhere: `official`, `market`, `pairs`, `currencies`, `history`, `convert`.
+
+## Rules
+
+- The server's options come from the environment: `ADMIN_TOKEN` (the panel at `/admin`), `RATES_CURRENCIES`,
+  `RATES_PAIRS`, `RATES_OFFICIAL_HOURS`, `RATES_MARKET_HOURS`, `RATES_TIMEZONE`, `CRON_SECRET`. Keep tokens in
+  secrets, never in code.
+- A key in a phone app can be read out of the binary: it only says which app is asking. Give each app its own.
+- When showing the market's figures, keep `market.credit` beside them, as the source's terms ask.
+- Money formatting in Spanish: `money` and `rate` from `exchange-rates-uy/money`.

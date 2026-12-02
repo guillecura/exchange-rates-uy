@@ -1,5 +1,24 @@
 # exchange-rates-uy
 
+<!-- header: whitebear.io leaves this block out of the docs, which have their own -->
+<p align="center">
+  <a href="https://whitebear.io/en/oss/exchange-rates-uy"><img src="https://whitebear.io/og/oss/exchange-rates-uy.en.png" alt="exchange-rates-uy: Uruguay's exchange rates on your own backend, the BCU's official rate and the market's" width="760"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/exchange-rates-uy"><img src="https://img.shields.io/npm/v/exchange-rates-uy?style=flat-square&color=111317&labelColor=111317" alt="npm version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/npm/l/exchange-rates-uy?style=flat-square&color=111317&labelColor=111317" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/dependencies-0-111317?style=flat-square&labelColor=111317" alt="zero dependencies">
+</p>
+
+<p align="center">
+  <a href="https://whitebear.io/en/oss/exchange-rates-uy"><b>Website</b></a> ·
+  <a href="https://whitebear.io/en/oss/exchange-rates-uy/docs"><b>Docs</b></a> ·
+  <a href="https://www.npmjs.com/package/exchange-rates-uy"><b>npm</b></a> ·
+  <a href="https://github.com/guillecura/exchange-rates-uy"><b>GitHub</b></a>
+</p>
+<!-- /header -->
+
 **Uruguay's exchange rates, on your own backend.** The **official** rate (Banco Central del Uruguay: buying and selling, every working day) and the **market** rate (ExchangeRate-API: every currency, every day; its past back to March 2024 from the archive this package ships), any pair between the currencies you choose, read on the schedule you choose, served by an API, a public page with a converter, and a panel to add currencies and pairs.
 
 **Demo: [rates.whitebear.io](https://rates.whitebear.io)**, Whitebear's rates tool, running on this package.
@@ -38,6 +57,7 @@ No API keys and no accounts: both sources are free and open. It brings no databa
 - [The library](#the-library)
 - [How it keeps the rates](#how-it-keeps-the-rates)
 - [The market's past](#the-markets-past)
+- [With an AI agent](#with-an-ai-agent)
 - [Credits](#credits)
 
 ## Why two sources
@@ -359,6 +379,17 @@ Measured on a local D1, from a 1.7.1 database (160,800 market rows, 11,630 of th
 | Each while cutting (about ten) | about 15,500 | 14,784 the days cut |
 | The one it ends | about 15,000 | 8,549 the market's index |
 | After | about 700 | the readings |
+
+## With an AI agent
+
+The package ships a [Claude Code skill](skills/exchange-rates-uy/SKILL.md): when to use which import, the wizards, and the rules
+that keep keys out of code. Copy it into the project and Claude reads it when the task calls for it:
+
+```sh
+mkdir -p .claude/skills && cp -r node_modules/exchange-rates-uy/skills/exchange-rates-uy .claude/skills/
+```
+
+Other agents can read the same file, or this README at `node_modules/exchange-rates-uy/README.md`.
 
 ## Develop
 

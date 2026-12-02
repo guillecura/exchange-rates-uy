@@ -24,7 +24,7 @@
   ],
   "license": "MIT",
   "author": "Guille Cura",
-  "homepage": "https://rates.whitebear.io",
+  "homepage": "https://whitebear.io/en/oss/exchange-rates-uy",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/guillecura/exchange-rates-uy.git"
@@ -84,7 +84,8 @@
     "dist",
     "data",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "skills"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
