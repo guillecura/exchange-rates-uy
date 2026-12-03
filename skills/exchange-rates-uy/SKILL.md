@@ -32,6 +32,10 @@ need there before writing code.
 
 Calls are the same everywhere: `official`, `market`, `pairs`, `currencies`, `history`, `convert`.
 
+The BCU's units of account are currencies like the rest: `UI` (Unidad Indexada), `UP` (Unidad Previsional) and `UR`
+(Unidad Reajustable). The bank publishes them every calendar day, so `UI/UYU` has weekends in its history; the official
+answer for a day is still the bank's last working day.
+
 ## Rules
 
 - The server's options come from the environment: `ADMIN_TOKEN` (the panel at `/admin`), `RATES_CURRENCIES`,

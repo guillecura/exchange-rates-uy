@@ -380,14 +380,18 @@ An upgrade migrates on its first request. From 1.7.1 there is nothing to migrate
 
 ## With an AI agent
 
-The package ships a [Claude Code skill](skills/exchange-rates-uy/SKILL.md): when to use which import, the wizards, and the rules
-that keep keys out of code. Copy it into the project and Claude reads it when the task calls for it:
+The package ships a [skill for coding agents](skills/exchange-rates-uy/SKILL.md): a server or a client alone, which
+import for which host, and the rules (tokens in secrets, the market read by the clients, its credit beside its figures).
+Put it in the project and Claude Code reads it when the task calls for it:
 
 ```sh
-mkdir -p .claude/skills && cp -r node_modules/exchange-rates-uy/skills/exchange-rates-uy .claude/skills/
+npx exchange-rates-uy skill                       # into .claude/skills/exchange-rates-uy
+npx exchange-rates-uy skill --dir .agents/skills  # another agent's folder
 ```
 
-Other agents can read the same file, or this README at `node_modules/exchange-rates-uy/README.md`.
+A copy there that differs (edited, or an older version's) is replaced only after a yes. Without installing the package:
+`npx skills add guillecura/exchange-rates-uy`. Agents can also read this README at
+`node_modules/exchange-rates-uy/README.md`.
 
 ## Develop
 

@@ -3,21 +3,24 @@
  *   exchange-rates-uy serve [--port 8787] [--database rates.db]   the server
  *   exchange-rates-uy read [--database rates.db]                  the BCU, now
  *   exchange-rates-uy backfill --from 2018-01-01 [--to …]         the BCU's history
+ *   exchange-rates-uy skill [--dir .claude/skills]                the coding agents' skill, into this project
  *
  * The environment configures the rest: ADMIN_TOKEN (the panel), CRON_SECRET,
  * RATES_CURRENCIES and RATES_PAIRS (a new database's first ones), RATES_TIMEZONE,
  * RATES_OFFICIAL_HOURS, RATES_TITLE, RATES_LANG.
  */
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { serve } from "./runtime/node.ts";
 import { createExchangeRates, DEFAULT_SCHEDULE, type ExchangeRatesOptions } from "./server/index.ts";
+import { installSkill } from "./skill.ts";
 import { openSqlite } from "./stores/sqlite.ts";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     port: { type: "string" }, host: { type: "string" }, database: { type: "string" },
-    from: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
+    from: { type: "string" }, to: { type: "string" }, dir: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 });
 const command = positionals[0] ?? "serve";
@@ -40,17 +43,28 @@ const options: Omit<ExchangeRatesOptions, "sql"> = {
   page: { ...(env.RATES_TITLE ? { title: env.RATES_TITLE } : {}), ...(env.RATES_LANG === "es" || env.RATES_LANG === "en" ? { lang: env.RATES_LANG } : {}) },
 };
 
-if (values.help || !["serve", "read", "backfill"].includes(command)) {
+if (values.help || !["serve", "read", "backfill", "skill"].includes(command)) {
   console.log(`exchange-rates-uy serve [--port 8787] [--host 0.0.0.0] [--database rates.db]
 exchange-rates-uy read [--database rates.db]
 exchange-rates-uy backfill --from YYYY-MM-DD [--to YYYY-MM-DD] [--database rates.db]
+exchange-rates-uy skill [--dir DIR]   the coding agents' skill copied into .claude/skills/exchange-rates-uy
+                                      (--dir for another agent's folder); a copy that differs is replaced after a yes
 
 Environment: ADMIN_TOKEN, CRON_SECRET, RATES_CURRENCIES=USD,UYU,EUR RATES_PAIRS=USD/UYU,EUR/UYU
 RATES_TIMEZONE=America/Montevideo RATES_OFFICIAL_HOURS=10,14,18 RATES_TITLE RATES_LANG=es|en`);
   process.exit(values.help ? 0 : 1);
 }
 
-if (command === "serve") {
+if (command === "skill") {
+  const ask = async (question: string) => {
+    if (!process.stdin.isTTY) return console.log(`${question} No terminal to answer in: no.`), false;
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await rl.question(`${question} [y/N] `);
+    rl.close();
+    return /^(y|yes|s|si|sí)$/i.test(answer.trim());
+  };
+  process.exit(await installSkill({ ask, say: (line) => console.log(line) }, { cwd: process.cwd(), dir: values.dir }));
+} else if (command === "serve") {
   await serve({ ...options, port: Number(values.port ?? env.PORT ?? 8787), host: values.host, database });
 } else {
   const day = /^\d{4}-\d{2}-\d{2}$/;
