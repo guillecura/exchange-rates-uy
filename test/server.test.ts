@@ -189,6 +189,8 @@ both("the admin API: behind the token, and the panel's rules", async (setup) => 
   assert.deepEqual(all.pairs.slice(0, 2).map((p: any) => p.pair), ["JPY/USD", "USD/UYU"]);
   assert.equal(all.pairs.find((p: any) => p.pair === "EUR/USD").active, false);
   assert.ok(!all.catalog.some((c: any) => c.iso === "JPY"), "the catalogue leaves the kept ones out");
+  assert.deepEqual(all.catalog.filter((c: any) => ["UI", "UP", "UR"].includes(c.iso)).map((c: any) => c.iso), ["UI", "UP", "UR"],
+    "the bank's units of account are offered, so a panel built on the catalogue can keep them");
   assert.ok(!(await get("/api/pairs")).body.pairs.some((p: any) => p.pair === "EUR/USD"), "a retired pair is not public");
 });
 

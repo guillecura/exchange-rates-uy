@@ -3,6 +3,20 @@ import { officialCross } from "../rates/convert.ts";
 import { MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls } from "../rates/market.ts";
 import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency as isIso } from "../rates/money.ts";
 
+/** The bank's units of account as catalogue entries: their Spanish names, the English in parentheses elsewhere. */
+const UNIT_NAMES: Record<string, [string, string]> = {
+  UI: ["Unidad Indexada", "indexed unit"],
+  UP: ["Unidad Previsional", "pension unit"],
+  UR: ["Unidad Reajustable", "readjustable unit"],
+};
+const unitsOfAccount = (lang: string) =>
+  [...BCU_DAILY_UNITS].map((iso) => {
+    const [es, en] = UNIT_NAMES[iso] ?? [iso, iso];
+    const name = lang.startsWith("es") ? es : `${es} (${en})`;
+    const country = "Uruguay";
+    return { iso, name, country, label: [iso, name, country].join(" · ") };
+  });
+
 /** An ISO currency, or one of the units the bank publishes (the Unidad Indexada: `UI`). */
 const isKnownCurrency = (iso: string) => isIso(iso) || BCU_DAILY_UNITS.has(iso);
 import { backfill, localTime, readOfficial, type Schedule } from "./read.ts";
@@ -249,7 +263,8 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
     return json({
       currencies: kept.map((c) => ({ ...describe(c, lang), active: c.active, ownSymbol: c.symbol })),
       pairs: rated.map((r, i) => ({ ...r, active: all[i]!.active })),
-      catalog: everyCurrency(lang).filter((c) => !keptIso.has(c.iso)),
+      // The bank's units of account too (Intl knows no UI, UP or UR): a panel that offers only the catalogue can add them.
+      catalog: [...unitsOfAccount(lang), ...everyCurrency(lang)].filter((c) => !keptIso.has(c.iso)),
       status: { freshest: await freshest(sql), runs: await runs(sql, 12) },
     });
   }
