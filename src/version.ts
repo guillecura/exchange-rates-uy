@@ -6,4 +6,4 @@
  * Written by `scripts/version.ts`, which `npm version` runs (a release, the archive's monthly workflow), together with
  * the Swift and Kotlin clients' copies; `npm test` fails when any of them disagrees with package.json.
  */
-export const VERSION = "2.0.0";
+export const VERSION = "2.1.0";
