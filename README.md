@@ -393,6 +393,14 @@ A copy there that differs (edited, or an older version's) is replaced only after
 `npx skills add guillecura/exchange-rates-uy`. Agents can also read this README at
 `node_modules/exchange-rates-uy/README.md`.
 
+In Claude Code it is also a plugin, from [Whitebear's marketplace](https://github.com/guillecura/skills), which follows
+each release:
+
+```
+/plugin marketplace add guillecura/skills
+/plugin install exchange-rates-uy@whitebear
+```
+
 ## Develop
 
 ```sh
