@@ -1,24 +1,7 @@
-import { BCU_DAILY_UNITS, BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
+import { BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
 import { officialCross } from "../rates/convert.ts";
 import { MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls } from "../rates/market.ts";
-import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency as isIso } from "../rates/money.ts";
-
-/** The bank's units of account as catalogue entries: their Spanish names, the English in parentheses elsewhere. */
-const UNIT_NAMES: Record<string, [string, string]> = {
-  UI: ["Unidad Indexada", "indexed unit"],
-  UP: ["Unidad Previsional", "pension unit"],
-  UR: ["Unidad Reajustable", "readjustable unit"],
-};
-const unitsOfAccount = (lang: string) =>
-  [...BCU_DAILY_UNITS].map((iso) => {
-    const [es, en] = UNIT_NAMES[iso] ?? [iso, iso];
-    const name = lang.startsWith("es") ? es : `${es} (${en})`;
-    const country = "Uruguay";
-    return { iso, name, country, label: [iso, name, country].join(" · ") };
-  });
-
-/** An ISO currency, or one of the units the bank publishes (the Unidad Indexada: `UI`). */
-const isKnownCurrency = (iso: string) => isIso(iso) || BCU_DAILY_UNITS.has(iso);
+import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency } from "../rates/money.ts";
 import { backfill, localTime, readOfficial, type Schedule } from "./read.ts";
 import type { Sql } from "./sql.ts";
 import {
@@ -40,8 +23,8 @@ import {
  * cron secret or the admin token.
  *
  * Admin (`/api/admin`): what the panel does, behind `authorize`. Adding a currency
- * is its ISO code and nothing else (its name, mark and places are the platform's,
- * `exchange-rates-uy/money`); adding a pair is two kept currencies.
+ * is its code and nothing else (its name, mark and places are locale-atlas's, copied
+ * into the package: `exchange-rates-uy/money`); adding a pair is two kept currencies.
  */
 
 export interface ApiOptions {
@@ -263,8 +246,9 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
     return json({
       currencies: kept.map((c) => ({ ...describe(c, lang), active: c.active, ownSymbol: c.symbol })),
       pairs: rated.map((r, i) => ({ ...r, active: all[i]!.active })),
-      // The bank's units of account too (Intl knows no UI, UP or UR): a panel that offers only the catalogue can add them.
-      catalog: [...unitsOfAccount(lang), ...everyCurrency(lang)].filter((c) => !keptIso.has(c.iso)),
+      // Every currency locale-atlas has, the bank's units of account (UI, UP, UR) among them, so a panel that offers
+      // only the catalogue can add them too.
+      catalog: everyCurrency(lang).filter((c) => !keptIso.has(c.iso)),
       status: { freshest: await freshest(sql), runs: await runs(sql, 12) },
     });
   }

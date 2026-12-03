@@ -1,10 +1,16 @@
 /**
  * What a currency is called, what it is marked with, and how a price is written.
  *
- * Nothing here is stored. A currency is its ISO code and the platform holds the
- * rest: `Intl` knows the yen takes no decimals, that the taka is ৳ and that CNY is
- * "yuan renminbi" in Spanish and "Chinese Yuan" in English. A copy of any of those
- * in a column is a fact that can go stale, and three fields somebody has to type
+ * Nothing here is stored. A currency is its code, and what it is called, what it is
+ * marked with and how many places it takes come from locale-atlas
+ * (https://github.com/guillecura/locale-atlas), copied into the package by
+ * `scripts/atlas.ts` (`atlas.ts`): the yen takes no decimals, the taka is ৳ and CNY
+ * is "yuan chino" in Spanish and "renminbi" in English, the same on the server, in
+ * the browser and in the Swift and Kotlin clients, which carry the same tables. Each
+ * platform's own `Intl` or `Locale` answers a little differently, and changes when
+ * the system updates rather than when the package does; the platform only writes
+ * the figures, grouped and pointed the way the locale writes them. A copy in a
+ * column would be a fact that can go stale, and three fields somebody has to type
  * to add a currency.
  *
  * It is not `server-only`: a price is drawn on a screen, so this has to reach the
@@ -13,9 +19,8 @@
  *
  * ## Why prices are not written with the symbol alone
  *
- * Because a symbol does not say which currency it is. Asked for the narrow one,
- * `Intl` gives the currency's own mark and the same one in every locale, which is
- * what makes it right for a badge next to a code, and wrong on its own:
+ * Because a symbol does not say which currency it is. The one each country writes
+ * for its own money is the same for many:
  *
  *     USD $   UYU $   ARS $   CLP $
  *     CNY ¥   JPY ¥
@@ -25,132 +30,136 @@
  * can appear, which in this office is everywhere, and the symbol is for the places
  * that have already said which currency they are talking about.
  */
+import { ATLAS_CURRENCIES, ATLAS_LANGUAGES, ATLAS_NAMES } from "./atlas.ts";
+
+/** A table of `atlas.ts`: a line per entry, its fields separated by tabs. */
+const lines = (text: string): string[][] => (text ? text.split("\n").map((line) => line.split("\t")) : []);
+
+interface Row {
+  symbol: string;
+  places: number;
+  region: string;
+}
+
+let ROWS: Map<string, Row> | null = null;
+const rows = () =>
+  (ROWS ??= new Map(
+    lines(ATLAS_CURRENCIES).map(([iso = "", symbol = "", places = "2", region = ""]) => [iso, { symbol, places: Number(places), region }]),
+  ));
+
+const NAMED = new Map<string, Map<string, string>>();
+const named = (language: string): Map<string, string> => {
+  let table = NAMED.get(language);
+  if (!table) NAMED.set(language, (table = new Map(lines(ATLAS_NAMES[language] ?? "").map(([iso = "", name = ""]) => [iso, name]))));
+  return table;
+};
+
+const subtags = (tag: string) => tag.replace(/_/g, "-").split("-");
 
 /**
- * The mark: the office's own where it wrote one down, the standard's otherwise.
+ * The language a currency is named in for `locale` (a BCP 47 tag: `es-UY`, `pt-PT`, `zh-TW`): one of locale-atlas's
+ * ten, matched as locale-atlas matches a tag (its exact tag, then its script, then its region, then the language
+ * alone: `es-UY` → `es`, `pt-PT` → `pt-BR`, `zh-TW` → `zh-Hant`), and English when it has none of that language
+ * (`ja`, `ko`). The Swift and Kotlin clients take the same steps.
+ */
+export function currencyLanguage(locale: string): string {
+  const parts = subtags(String(locale));
+  let lang = parts[0]!.toLowerCase();
+  if (!/^[a-z]{2,3}$/.test(lang)) return "en";
+  const whole = parts.join("-").toLowerCase();
+  const exact = ATLAS_LANGUAGES.find((a) => a.toLowerCase() === whole);
+  if (exact) return exact;
+  const rest = parts.slice(1);
+  let script = rest.find((p) => /^[A-Za-z]{4}$/.test(p))?.toLowerCase();
+  const region = rest.find((p) => /^([A-Za-z]{2}|[0-9]{3})$/.test(p))?.toUpperCase();
+  if (lang === "yue") script ??= region === "CN" ? "hans" : "hant";
+  if (lang === "yue" || lang === "cmn") lang = "zh";
+  const same = ATLAS_LANGUAGES.filter((a) => subtags(a)[0]!.toLowerCase() === lang);
+  if (!same.length) return "en";
+  if (lang === "zh") script ??= region === "TW" || region === "HK" || region === "MO" ? "hant" : "hans";
+  const by = (test: (p: string) => boolean) => same.find((a) => subtags(a).slice(1).some(test));
+  return (
+    (script && by((p) => p.toLowerCase() === script)) ||
+    (region && by((p) => p.toUpperCase() === region)) ||
+    same.find((a) => subtags(a).length === 1) ||
+    same[0]!
+  );
+}
+
+/**
+ * The mark: the office's own where it wrote one down, locale-atlas's otherwise.
  *
- * The standard's is the same in every locale, which is what makes it a good default
- * and not a good answer on its own: it does not identify the currency. Four of them
- * narrow to "$" and two to "¥". Where that matters the office writes the one it
- * wants (a kept currency's `symbol`), and in Uruguay that is a peso "$" against a
- * dollar "US$".
+ * locale-atlas's is the peso's own `$`, and every other currency's international
+ * symbol: `US$`, `R$`, `AR$`, `€`, `£`, which is how they are written beside the peso
+ * in Uruguay. Where the office wants another (`U$S` for the dollar, say), it writes it
+ * (a kept currency's `symbol`), and that wins.
  *
  * Falls back to the code where a currency has no symbol at all, which is the truth
  * about it and not a gap.
  */
 export function currencySymbol(iso: string, override = ""): string {
   if (override) return override;
-
-  try {
-    return (
-      new Intl.NumberFormat("en", {
-        style: "currency",
-        currency: iso,
-        currencyDisplay: "narrowSymbol",
-      })
-        .formatToParts(1)
-        .find((part) => part.type === "currency")?.value ?? iso
-    );
-  } catch {
-    return iso;
-  }
+  return rows().get(iso.toUpperCase())?.symbol || iso;
 }
-
-/** What it is called, in the language the screen is being read in. */
-export function currencyName(iso: string, locale: string): string {
-  try {
-    return new Intl.DisplayNames([locale], { type: "currency" }).of(iso) ?? iso;
-  } catch {
-    return iso;
-  }
-}
-
-/** How many places it is written with: none for the yen, three for the dinar. */
-export function currencyPlaces(iso: string): number {
-  try {
-    return (
-      new Intl.NumberFormat("en", { style: "currency", currency: iso }).resolvedOptions()
-        .maximumFractionDigits ?? 2
-    );
-  } catch {
-    return 2;
-  }
-}
-
-let KNOWN: Set<string> | null = null;
-const known = () => (KNOWN ??= new Set(Intl.supportedValuesOf("currency")));
 
 /**
- * Whether a string is a currency the standard knows.
- *
- * Three letters is what the shape is, and the platform's list of currencies is what
- * says the rest: the check nobody has to maintain a list for.
+ * What it is called, in the language the screen is being read in: locale-atlas's
+ * name in the nearest of its languages (`currencyLanguage`), English's where that one
+ * has none of its own, and the code for a currency it does not know.
+ */
+export function currencyName(iso: string, locale: string): string {
+  const code = iso.toUpperCase();
+  return named(currencyLanguage(locale)).get(code) ?? named("en").get(code) ?? iso;
+}
+
+/**
+ * How many places it is written with: ISO 4217's, none for the yen, three for the
+ * dinar; two where it says none (gold, the IMF's drawing rights, the Unidad
+ * Reajustable).
+ */
+export function currencyPlaces(iso: string): number {
+  return rows().get(iso.toUpperCase())?.places ?? 2;
+}
+
+/**
+ * Whether a string is a currency the package knows: an upper-case code locale-atlas
+ * has (ISO 4217's in use, the market's own like `CNH` and `GGP`, the units of
+ * account, the bank's `UI`, `UP` and `UR` among them).
  */
 export function isKnownCurrency(iso: string): boolean {
-  if (!/^[A-Z]{3}$/.test(iso)) return false;
-
-  /* Formatting is not the check it looks like: `Intl` formats any three letters it
-     is given ("ZZZ 1.00"), well formed being all it asks. Its list of currencies is
-     the real one, where the platform has it. */
-  if (typeof Intl.supportedValuesOf === "function") return known().has(iso);
-
-  try {
-    new Intl.NumberFormat("en", { style: "currency", currency: iso }).format(1);
-
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * A price, written so it says which currency it is.
- *
- * The code and not the symbol, for the reason above. `Intl` puts it where the
- * locale puts it and groups and rounds the way the locale does, which is the whole
- * point of not doing this by hand.
- */
-export function money(amount: number, iso: string, locale: string): string {
-  try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: iso,
-      currencyDisplay: "code",
-    }).format(amount);
-  } catch {
-    return `${iso} ${amount.toFixed(2)}`;
-  }
+  return rows().has(iso);
 }
 
 /**
  * Where it is the money, in the language the screen is being read in.
  *
- * Not stored and not a table: a currency's ISO code is its country's two letters
- * plus a letter for the currency itself, so `USD` is the US dollar and `BDT` the
- * Bangladeshi taka. The region's own name comes from the platform.
+ * Not a table of names: locale-atlas says which region a currency is (the one whose
+ * flag stands for it, else the only place it is used: `UI` is Uruguay's) and the
+ * region's own name comes from the platform. A currency several places share (`XAF`)
+ * or none's (`XDR`, gold) gets nothing, which is the truth.
  *
- * Except for the codes that start with X, which is the standard's way of saying
- * "this is not a country's money": gold is `XAU`, the IMF's drawing rights `XDR`.
- * Those two letters are not a region and asking for one gets nonsense back: CLDR
- * answers `XA` with "Pseudo-Accents", which is a locale it keeps for testing. So
- * they get nothing, which is the truth.
+ * For a code locale-atlas does not have, its first two letters, which for an ISO
+ * code are its country's; except for the codes that start with X, the standard's way
+ * of saying "this is not a country's money". CLDR answers `XA` with
+ * "Pseudo-Accents", which is a locale it keeps for testing.
  */
 export function currencyCountry(iso: string, locale: string): string {
-  if (iso.startsWith("X")) return "";
+  const region = rows().get(iso.toUpperCase())?.region ?? (iso.startsWith("X") ? "" : iso.slice(0, 2));
+  if (!region) return "";
 
   try {
-    const region = new Intl.DisplayNames([locale], { type: "region" }).of(iso.slice(0, 2));
+    const name = new Intl.DisplayNames([locale], { type: "region" }).of(region);
 
     /* It hands the code back when it does not know it, and a two letter code is not
        a country's name. */
-    return region && region !== iso.slice(0, 2) ? region : "";
+    return name && name !== region ? name : "";
   } catch {
     return "";
   }
 }
 
 /**
- * Every currency the standard has, for picking one off a list.
+ * Every currency the package knows, for picking one off a list.
  *
  * The point of the list is that nobody has to know the code. Somebody adding the
  * Argentine peso knows the word "Argentina" and not that it is `ARS`, so each one
@@ -159,15 +168,14 @@ export function currencyCountry(iso: string, locale: string): string {
  *
  * The name and the country travel apart as well, for a screen that draws them in
  * columns. A client screen gets this list from its server and does not build it
- * again: the names are the platform's tables, and Node's and the browser's are
- * different versions (one says "Hong Kong SAR China" where the other says "Hong
- * Kong", one knows currencies the other does not), so a list built on both sides
- * never hydrates.
+ * again: the names are the package's, but the countries are the platform's, and
+ * Node's and the browser's are different versions (one says "Hong Kong SAR China"
+ * where the other says "Hong Kong"), so a list built on both sides never hydrates.
  */
 export function everyCurrency(
   locale: string,
 ): { iso: string; name: string; country: string; label: string }[] {
-  return Intl.supportedValuesOf("currency").map((iso) => {
+  return [...rows().keys()].map((iso) => {
     const name = currencyName(iso, locale);
     const country = currencyCountry(iso, locale);
 
@@ -178,6 +186,30 @@ export function everyCurrency(
       label: [iso, name, country].filter(Boolean).join(" · "),
     };
   });
+}
+
+/**
+ * A price, written so it says which currency it is.
+ *
+ * The code and not the symbol, for the reason above, and the currency's own places
+ * (`currencyPlaces`). `Intl` puts the code where the locale puts it and groups and
+ * rounds the way the locale does, which is the whole point of not doing this by hand;
+ * a code it does not take (`UI`) goes in front of the figure.
+ */
+export function money(amount: number, iso: string, locale: string): string {
+  const places = currencyPlaces(iso);
+
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: iso,
+      currencyDisplay: "code",
+      minimumFractionDigits: places,
+      maximumFractionDigits: places,
+    }).format(amount);
+  } catch {
+    return `${iso} ${amount.toFixed(places)}`;
+  }
 }
 
 /**

@@ -8,6 +8,8 @@ true whenever code changes.
 ## Layout
 
 - `src/rates/`: the sources (`bcu.ts`, `market.ts`), the arithmetic (`convert.ts`), money formatting, time.
+- `src/rates/atlas.ts`, the Swift and Kotlin clients' `Atlas` files and `test/golden.json`: the currencies' names, marks
+  and places, copied from locale-atlas (a devDependency) by `scripts/atlas.ts`. Never edit them by hand.
 - `src/server/`: `createExchangeRates`: the API, the page and panel (`ui.ts`), the series, and the SQL (`sql.ts`,
   `store.ts`). `src/stores/`: SQLite, Postgres and D1.
 - `src/node.ts`, `worker.ts`, `lambda.ts`, `cli.ts`: where it runs. `src/client.ts`, `direct.ts`: the JS client, with a
@@ -25,6 +27,10 @@ true whenever code changes.
   one disagrees. Never edit a copy by hand.
 - The server and every client compute the same numbers: a change to the arithmetic goes in `src/rates/` and in the
   Swift and Kotlin clients, with tests in each.
+- Currencies are named, marked and placed by locale-atlas's copy, never by a platform's `Intl`, `Locale` or
+  `java.util.Currency`. After `npm update locale-atlas`, `node scripts/atlas.ts` copies it again; `npm test` fails when
+  a copy is not package-lock.json's locale-atlas. A change to how the tables are read goes in `src/rates/money.ts` and
+  the Swift and Kotlin `Currencies` together: `test/golden.json` is what all three must answer.
 
 ## Check
 

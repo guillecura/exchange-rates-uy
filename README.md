@@ -173,7 +173,7 @@ export const handler = lambdaHandler({ sql: pgSql(new pg.Pool({ connectionString
 
 ## Pairs and currencies
 
-A **currency** is its ISO code and nothing else: its name in each language, its mark and its decimals come from the platform (`Intl`). If the BCU quotes it (34 currencies, from the dollar to the Peruvian sol), it joins the official reading the moment it is kept; the market, which the clients read, has all of them anyway.
+A **currency** is its code and nothing else: its name, its mark and its decimals come from [locale-atlas](https://github.com/guillecura/locale-atlas), copied into the package when it is built (so it still has no runtime dependency), and are the same on the server and in every client. Its name in ten languages (English, Spanish, Brazilian Portuguese, French, Italian, German, Russian, Arabic, and Chinese simplified and traditional), the nearest of them for another (`es-UY` reads Spanish, `pt-PT` Brazilian Portuguese) and English for the rest; its mark, the peso's own `$` and every other currency's international one (`US$`, `R$`, `AR$`, `€`), as Uruguay writes them beside the peso, unless the [panel](#the-panel) sets another; its decimals, ISO 4217's. Beside ISO's codes it knows the market's own (`CNH`, `GGP`…) and the bank's units of account (`UI`, `UP`, `UR`). If the BCU quotes it (34 currencies, from the dollar to the Peruvian sol), it joins the official reading the moment it is kept; the market, which the clients read, has all of them anyway.
 
 A **pair** is two kept currencies, `BASE/QUOTE`: one `BASE` buys this many `QUOTE`. `USD/UYU` is pesos per dollar, `EUR/USD` dollars per euro, `USD/ARS` Argentine pesos per dollar through the Uruguayan peso.
 
@@ -204,7 +204,7 @@ Any hours and any days. Whatever runs it only has to call `tick` often enough (e
 | `/api/pairs/USD-UYU/history?from=&to=` | One pair, day by day (up to ten years per call). |
 | `/api/convert?amount=100&from=USD&to=UYU&side=buy\|sell\|mid` | An amount in another currency, at the official rate. |
 | `/api/official` | The bank's reading: each currency in pesos (`perLocal`) and what it published against the dollar (`published`). |
-| `/api/currencies?lang=es` | The kept currencies: name, mark, decimals, whether the BCU quotes them. |
+| `/api/currencies?lang=es` | The kept currencies: name (in `lang`, or the nearest of locale-atlas's languages), mark, decimals, whether the BCU quotes them. |
 | `/api/status` | The bank's newest day and the last readings. |
 | `/api` | The endpoints, the credits, and where a client reads the market (`market`). |
 
@@ -224,7 +224,7 @@ GET /api/pairs
 Two more, behind a secret:
 
 - `POST /api/tick` (or `GET`), with `Authorization: Bearer <cronSecret or adminToken>`: reads whatever is due.
-- `GET`/`POST /api/admin`, with `Authorization: Bearer <adminToken>` (or your `authorize`): the panel's. The `GET` answers the kept currencies and pairs, and a `catalog` of what can be added: every currency the runtime knows plus the bank's units `UI`, `UP` and `UR`. The actions are `currency`, `pair`, `reverse`, `order`, `read` and `backfill` ([`src/server/api.ts`](src/server/api.ts)).
+- `GET`/`POST /api/admin`, with `Authorization: Bearer <adminToken>` (or your `authorize`): the panel's. The `GET` answers the kept currencies and pairs, and a `catalog` of what can be added: every currency locale-atlas has, the bank's units `UI`, `UP` and `UR` among them, each with its name and its country. The actions are `currency`, `pair`, `reverse`, `order`, `read` and `backfill` ([`src/server/api.ts`](src/server/api.ts)).
 
 A public request only reads the database, whatever day it asks for: what is kept is written by the ticks and the admin API (and the tables by the first request, which creates and migrates them).
 
@@ -234,7 +234,7 @@ The package limits nobody: in front of a public deployment, put a rate-limit rul
 
 ## The panel
 
-At `/admin`, on with an `adminToken` (or an `authorize` function). Add a currency by searching its code, name or country; add a pair from two kept ones; retire, star, reverse and order pairs; set a currency's own mark (`US$` beside the peso's `$`); read now; load the BCU's history from any day. It asks for the token once per tab, or opens straight away when `authorize` lets the request in (your own session cookie, an access proxy), so the panel can sit behind your own sign-in.
+At `/admin`, on with an `adminToken` (or an `authorize` function). Add a currency by searching its code, name or country; add a pair from two kept ones; retire, star, reverse and order pairs; set a currency's own mark (`U$S` for the dollar, say, where locale-atlas's is `US$`); read now; load the BCU's history from any day. It asks for the token once per tab, or opens straight away when `authorize` lets the request in (your own session cookie, an access proxy), so the panel can sit behind your own sign-in.
 
 ## Options
 
@@ -334,7 +334,7 @@ Without a server: the same sources and arithmetic, to use inside an app of your 
 
 ```ts
 import { latestBcu, bcuCode, marketTable, officialCross, marketCross } from "exchange-rates-uy";
-import { money, rate, currencyName } from "exchange-rates-uy/money";
+import { money, rate, currencyName, currencySymbol } from "exchange-rates-uy/money";
 
 const bank = await latestBcu([{ iso: "USD", bcu: bcuCode("USD") }]);
 officialCross(bank!.perLocal, bank!.published, "USD", "UYU");  // { buy, sell }
@@ -345,6 +345,8 @@ marketCross(market!.perUsd, "EUR", "JPY");                        // yen per eur
 rate(40.0784, "es");             // "40,08"
 money(1234.5, "UYU", "es-UY");   // "UYU 1.234,50"
 currencyName("UYU", "es");       // "peso uruguayo"
+currencyName("UYU", "pt-PT");    // "peso uruguaio": the nearest of locale-atlas's languages
+currencySymbol("USD");           // "US$", and "$" for "UYU"
 ```
 
 ## How it keeps the rates
@@ -367,6 +369,8 @@ A pair's history is answered from memory once the index by currency and day is b
 ### Upgrading
 
 An upgrade migrates on its first request. From 1.7.1 there is nothing to migrate, so that request writes nothing.
+
+**2.3** takes the currencies' names, marks and decimals from locale-atlas instead of each platform's own (`Intl` in JavaScript, Foundation in Swift, `java.util.Currency` in Kotlin), so the server and the three clients answer alike, and a version names a currency the same everywhere until the next one. What an app may see change: the marks are locale-atlas's (`US$` for the dollar, which `Intl` wrote `$`, and `AR$`, `CA$`, `MX$`; the peso's is still `$`), and a kept currency's own mark still comes first; the decimals are ISO 4217's (`COP`, `HUF`, `IDR` and a few more take two where `Intl` gave none, `UI` none); some names read otherwise ("United States dollar" for `Intl`'s "US Dollar"); a language locale-atlas does not have (Japanese, Korean) reads English. The panel's catalogue is locale-atlas's currencies. Nothing to migrate.
 
 **2.1** takes the Unidad Indexada: the API and the panel accept `UI` as a currency (and a pair `UI/UYU`), and the official answer for a day is the bank's last working day, the newest with the dollar, so a unit read on a Saturday, or a currency added with its past up to a day the others weren't read on yet, no longer leaves that day with the rest missing. The Swift and Kotlin clients read the units too.
 
@@ -405,18 +409,20 @@ each release:
 
 ```sh
 npm install
-npm test                              # the server on SQLite and on Postgres (PGlite), and the JS client
+npm test                              # the server on SQLite and on Postgres (PGlite), the JS client, the copy of locale-atlas
 npm run typecheck
 npm run build
 swift test                            # the Swift client
 cd clients/kotlin && ./gradlew test   # the Kotlin client (JDK 17)
 ```
 
+The currencies' names, marks and decimals are [locale-atlas](https://github.com/guillecura/locale-atlas)'s, a devDependency that [`scripts/atlas.ts`](scripts/atlas.ts) copies into the package: [`src/rates/atlas.ts`](src/rates/atlas.ts), the Swift and Kotlin clients' `Atlas` files (the same tables, as the same strings), and [`test/golden.json`](test/golden.json), what the JavaScript answers, which the Swift and Kotlin tests ask their own. After `npm update locale-atlas`, `node scripts/atlas.ts` copies it again; `npm test` fails when a copy is not the locale-atlas package-lock.json installs.
+
 A release is one number. `npm version minor` (or `patch`) bumps package.json, and its `version` script ([`scripts/version.ts`](scripts/version.ts)) writes the new one everywhere else it is kept: [`src/version.ts`](src/version.ts), the Swift and Kotlin clients' `Version` files, `build.gradle.kts`, `Package.swift` and this README. The server and every client read the market's archive at their own version, so the npm publish and the tag `v<version>` must carry it; `npm test` fails when a copy disagrees with package.json.
 
 npm takes the package only from [the archive's workflow](.github/workflows/archive.yml) (trusted publishing), which releases in three ways:
 
-- **Every month**, on its own: it adds the new days and publishes a patch, and nothing when no day was added.
+- **Every month**, on its own: it adds the new days and copies locale-atlas's newest 1.x in (when the tests take it), and publishes a patch when either changed, and nothing otherwise.
 - **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`: it adds whatever days there are, bumps, commits, tags and publishes, even when no day was added.
 - **A tag pushed**: `npm version minor && git push --follow-tags` pushes the commit and its tag `v<version>`, and the workflow publishes that tag when package.json says the same version and npm does not have it yet.
 
@@ -442,6 +448,7 @@ This package only reads the sources; it holds no licence for them. Whoever runs 
 - Official rates: [Banco Central del Uruguay](https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx).
 - Market rates: [Rates By Exchange Rate API](https://www.exchangerate-api.com). Their open endpoint asks for this credit beside their figures, on every page or screen that shows them, and the public page shows it: keep it in any app that shows the market.
 - The market's past days: this package's archive, public domain (CC0); a `past` day's `credit` points here.
+- The currencies' names, marks and decimals: [locale-atlas](https://github.com/guillecura/locale-atlas) (MIT), copied into the package.
 
 Made by [Guille Cura](https://github.com/guillecura). It keeps the rates for [Whitebear](https://whitebear.io)'s products ([rates.whitebear.io](https://rates.whitebear.io)) and for [Umino](https://github.com/Umino-Trade).
 

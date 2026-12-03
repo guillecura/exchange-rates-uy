@@ -98,8 +98,9 @@
     "prepare": "npm run build"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.3.14",
     "@types/node": "24.10.1",
-    "typescript": "5.9.3",
-    "@electric-sql/pglite": "0.3.14"
+    "locale-atlas": "^1.0.0",
+    "typescript": "5.9.3"
   }
 }

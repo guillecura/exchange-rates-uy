@@ -254,16 +254,12 @@ struct Direct: Sendable {
         }
     }
 
+    /// Named, marked and placed by locale-atlas's tables (`Currencies`), as the server and the other clients do.
     func currencies(lang: String) -> [Currency] {
-        let locale = Locale(identifier: lang)
-        return isos.map { iso in
-            let f = NumberFormatter()
-            f.numberStyle = .currency
-            f.locale = Locale(identifier: "en_US")
-            f.currencyCode = iso
-            return Currency(
-                iso: iso, name: locale.localizedString(forCurrencyCode: iso) ?? iso, symbol: f.currencySymbol ?? iso,
-                places: f.maximumFractionDigits, official: iso == "UYU" || Direct.bcuCodes[iso] != nil
+        isos.map { iso in
+            Currency(
+                iso: iso, name: Currencies.name(iso, in: lang), symbol: Currencies.symbol(iso),
+                places: Currencies.places(iso), official: iso == "UYU" || Direct.bcuCodes[iso] != nil
             )
         }
     }

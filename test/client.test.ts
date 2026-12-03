@@ -165,7 +165,11 @@ test("without a server the client reads the sources itself, with the server's ar
     assert.equal(past.source, "past");
     assert.equal(past.credit.label, "exchange-rates-uy");
     await assert.rejects(rates.market("2020-01-01"), (e) => e instanceof RatesError && e.status === 404);
-    assert.deepEqual((await rates.currencies("es")).map((c) => c.iso), ["USD", "UYU", "EUR"]);
+    assert.deepEqual(await rates.currencies("es-UY"), [
+      { iso: "USD", name: "dólar estadounidense", symbol: "US$", places: 2, official: true },
+      { iso: "UYU", name: "peso uruguayo", symbol: "$", places: 2, official: true },
+      { iso: "EUR", name: "euro", symbol: "€", places: 2, official: true },
+    ], "named, marked and placed by locale-atlas's tables, as the server and the Swift and Kotlin clients do");
   } finally {
     restore();
   }

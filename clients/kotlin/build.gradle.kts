@@ -24,7 +24,11 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // The answers the JavaScript gives (scripts/atlas.ts writes them), which CurrenciesTest asks of this client.
+    inputs.file("../../test/golden.json")
+}
 
 publishing {
     publications {

@@ -1,7 +1,7 @@
 # The market's archive, once a month: the days added up to yesterday (data/market), and the package published with
-# them. npm takes it from this workflow alone (trusted publishing: no token kept anywhere), so every release goes
-# through here, in one of three ways:
-#   - the schedule: a patch when days were added, and nothing otherwise;
+# them, and with locale-atlas's newest 1.x copied in (scripts/atlas.ts) when it moved. npm takes it from this workflow
+# alone (trusted publishing: no token kept anywhere), so every release goes through here, in one of three ways:
+#   - the schedule: a patch when days were added or locale-atlas moved, and nothing otherwise;
 #   - run by hand: whatever days there are, and a release with the bump chosen, even when no day was added;
 #   - a tag v<version> pushed (`npm version minor && git push --follow-tags`): that tag published, when package.json
 #     says the same version and npm does not have it yet.
@@ -32,15 +32,35 @@ jobs:
         with: { node-version: 24, registry-url: "https://registry.npmjs.org", cache: npm }
       - run: npm install -g npm@latest
       - run: npm ci
+      # The currencies' names, marks and places are locale-atlas's, copied into the package by scripts/atlas.ts: a newer
+      # 1.x is taken and copied again, so the release carries it. When the tests refuse it (a name or a mark they pin
+      # has changed), the copy stays as it was and the run warns, so the month's archive still goes out.
+      - id: atlas
+        run: |
+          COPIES="src/rates/atlas.ts clients/swift/Sources/ExchangeRatesUY/Atlas.swift clients/kotlin/src/main/kotlin/uy/exchangerates/Atlas.kt test/golden.json"
+          npm update locale-atlas
+          node scripts/atlas.ts
+          if [ -n "$(git status --porcelain -- $COPIES)" ]; then
+            A=$(node -p 'require("locale-atlas/package.json").version')
+            if npm test; then
+              echo "moved=$A" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::locale-atlas $A fails the tests: the copy stays as it was"
+              git checkout -- $COPIES package-lock.json
+              npm ci
+            fi
+          fi
       - run: npm run archive -- ${TO:+"$TO"}
         env:
           TO: ${{ inputs.to }}
       - id: grew
         run: echo "files=$(git status --porcelain data | wc -l)" >> "$GITHUB_OUTPUT"
-      # The schedule publishes only when days were added (a patch); a run by hand always does, with its bump.
-      - if: steps.grew.outputs.files != '0' || github.event_name == 'workflow_dispatch'
+      # The schedule publishes only when days were added or locale-atlas moved (a patch); a run by hand always does, with
+      # its bump.
+      - if: steps.grew.outputs.files != '0' || steps.atlas.outputs.moved != '' || github.event_name == 'workflow_dispatch'
         env:
           GREW: ${{ steps.grew.outputs.files }}
+          MOVED: ${{ steps.atlas.outputs.moved }}
           BUMP: ${{ inputs.bump || 'patch' }}
         run: |
           case "$BUMP" in patch|minor) ;; *) echo "::error::bump is patch or minor, not $BUMP"; exit 1 ;; esac
@@ -50,9 +70,12 @@ jobs:
           # src/version.ts and the Swift and Kotlin clients' (the archive is read at it), Package.swift, the README.
           npm version "$BUMP" --no-git-tag-version
           V=$(node -p 'require("./package.json").version')
-          git add data package.json package-lock.json
+          git add data package.json package-lock.json src/rates/atlas.ts clients/swift/Sources/ExchangeRatesUY/Atlas.swift \
+            clients/kotlin/src/main/kotlin/uy/exchangerates/Atlas.kt test/golden.json
           if [ "$GREW" != "0" ]; then
-            git commit -m "the market's archive through $(ls data/market | tail -1 | cut -c1-7): $V"
+            git commit -m "the market's archive through $(ls data/market | tail -1 | cut -c1-7)${MOVED:+, and locale-atlas $MOVED's names and marks}: $V"
+          elif [ -n "$MOVED" ]; then
+            git commit -m "locale-atlas $MOVED's names and marks: $V"
           else
             git commit -m "$V"
           fi

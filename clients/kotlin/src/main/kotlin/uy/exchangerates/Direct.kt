@@ -3,7 +3,6 @@ package uy.exchangerates
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Locale
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -259,18 +258,9 @@ internal class Direct(
         }
     }
 
-    fun currencies(lang: String): List<Currency> {
-        val locale = Locale.forLanguageTag(lang)
-        return isos.map { iso ->
-            val c = runCatching { java.util.Currency.getInstance(iso) }.getOrNull()
-            Currency(
-                iso,
-                c?.getDisplayName(locale) ?: iso,
-                c?.getSymbol(Locale.US) ?: iso,
-                c?.defaultFractionDigits?.takeIf { it >= 0 } ?: 2,
-                iso == "UYU" || iso in BCU_CODES,
-            )
-        }
+    /** Named, marked and placed by locale-atlas's tables ([Currencies]), as the server and the other clients do. */
+    fun currencies(lang: String): List<Currency> = isos.map { iso ->
+        Currency(iso, Currencies.name(iso, lang), Currencies.symbol(iso), Currencies.places(iso), iso == "UYU" || iso in BCU_CODES)
     }
 
     fun history(pair: String, from: String?, to: String?, source: Source): List<HistoryDay> {

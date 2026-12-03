@@ -12,7 +12,6 @@
 import { BCU_CURRENCIES, BCU_PAGE, BCU_QUOTE, bcuBetween, bcuCode, bcuOn, isWorkingReading, type BcuReading } from "./rates/bcu.ts";
 import { marketCross, officialCross } from "./rates/convert.ts";
 import { PAST_MARKET_FROM, marketCredit, marketTable, pastMarketTable, type MarketTable } from "./rates/market.ts";
-import { currencyName, currencyPlaces, currencySymbol } from "./rates/money.ts";
 import { montevideoNow, stamp } from "./rates/time.ts";
 import type { CurrencySpec } from "./rates/types.ts";
 import { RatesError, type Conversion, type Currency, type HistoryDay, type Market, type Official, type PairRate, type RatesClient } from "./client.ts";
@@ -80,6 +79,9 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
     },
 
     async currencies(lang = "en") {
+      // locale-atlas's tables (about 18 kB gzipped) are loaded only here, so a bundle that never asks for the
+      // currencies (or asks a server for them) does not carry them where the bundler splits code.
+      const { currencyName, currencyPlaces, currencySymbol } = await import("./rates/money.ts");
       return isos.map((iso): Currency => ({
         iso, name: currencyName(iso, lang), symbol: currencySymbol(iso), places: currencyPlaces(iso),
         official: iso === BCU_QUOTE || iso in BCU_CURRENCIES,

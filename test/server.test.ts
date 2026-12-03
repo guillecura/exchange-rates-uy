@@ -173,7 +173,7 @@ both("the admin API: behind the token, and the panel's rules", async (setup) => 
   assert.equal((await admin({ kind: "currency", fresh: true, iso: "ZZZ" })).body.error, "bad_iso");
   assert.equal((await admin({ kind: "currency", fresh: true, iso: "USD" })).status, 409);
   assert.equal((await admin({ kind: "currency", fresh: true, iso: "jpy" })).status, 200);
-  assert.equal((await admin({ kind: "currency", iso: "USD", symbol: "US$" })).status, 200);
+  assert.equal((await admin({ kind: "currency", iso: "USD", symbol: "U$S" })).status, 200);
 
   assert.equal((await admin({ kind: "pair", fresh: true, base: "USD", quote: "USD" })).body.error, "same_currency");
   assert.equal((await admin({ kind: "pair", fresh: true, base: "USD", quote: "CLP" })).body.error, "unknown_currency");
@@ -185,12 +185,16 @@ both("the admin API: behind the token, and the panel's rules", async (setup) => 
   assert.equal((await admin({ kind: "order", pairs: ["JPY/USD", "USD/UYU"] })).status, 200);
 
   const all = (await admin()).body;
-  assert.equal(all.currencies.find((c: any) => c.iso === "USD").symbol, "US$");
+  assert.deepEqual(all.currencies.find((c: any) => c.iso === "USD"),
+    { iso: "USD", name: "United States dollar", symbol: "U$S", places: 2, official: true, active: true, ownSymbol: "U$S" }, "the office's own mark wins");
+  assert.deepEqual(all.currencies.find((c: any) => c.iso === "UYU").symbol, "$");
   assert.deepEqual(all.pairs.slice(0, 2).map((p: any) => p.pair), ["JPY/USD", "USD/UYU"]);
   assert.equal(all.pairs.find((p: any) => p.pair === "EUR/USD").active, false);
   assert.ok(!all.catalog.some((c: any) => c.iso === "JPY"), "the catalogue leaves the kept ones out");
-  assert.deepEqual(all.catalog.filter((c: any) => ["UI", "UP", "UR"].includes(c.iso)).map((c: any) => c.iso), ["UI", "UP", "UR"],
+  assert.deepEqual(all.catalog.filter((c: any) => ["UI", "UP", "UR"].includes(c.iso)).map((c: any) => c.label),
+    ["UI · Unidad Indexada · Uruguay", "UP · Unidad Previsional · Uruguay", "UR · Unidad Reajustable · Uruguay"],
     "the bank's units of account are offered, so a panel built on the catalogue can keep them");
+  assert.ok(all.catalog.some((c: any) => c.iso === "GGP") && all.catalog.some((c: any) => c.iso === "CNH"), "every currency locale-atlas has");
   assert.ok(!(await get("/api/pairs")).body.pairs.some((p: any) => p.pair === "EUR/USD"), "a retired pair is not public");
 });
 
@@ -238,7 +242,7 @@ test("AWS Lambda: an HTTP event is a request, a scheduled one a tick", async () 
   const handler = lambdaHandler({ sql });
   const http = await handler({ rawPath: "/api/currencies", rawQueryString: "lang=es", requestContext: { http: { method: "GET" }, domainName: "x" } }) as any;
   assert.equal(http.statusCode, 200);
-  assert.equal(JSON.parse(http.body).currencies[0].iso, "USD");
+  assert.deepEqual(JSON.parse(http.body).currencies[0], { iso: "USD", name: "dólar estadounidense", symbol: "US$", places: 2, official: true, active: true });
   const restore = sources();
   try {
     const tick = await handler({ source: "aws.events", time: "2026-11-25T14:00:00Z" }) as any;

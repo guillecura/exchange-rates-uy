@@ -136,7 +136,7 @@ function fill(){var f=document.getElementById('from'),t=document.getElementById(
  [f,t].forEach(function(s,i){s.innerHTML=list.map(function(iso){return'<option value="'+iso+'">'+iso+(names[iso]?' · '+esc(names[iso]):'')+'</option>'}).join('');if(list.indexOf(keep[i])>=0)s.value=keep[i]});calc()}
 function calc(){var a=Number(document.getElementById('amount').value),b=document.getElementById('from').value,q=document.getElementById('to').value,r=b===q?{rate:1,day:''}:cross(b,q),out=document.getElementById('result'),line=document.getElementById('rateline');
  if(!r){out.textContent='—';line.textContent=T.noRate;return}
- var places=(C.find(function(c){return c.iso===q})||{places:2}).places;out.textContent=new Intl.NumberFormat(LANG,{style:'currency',currency:q,currencyDisplay:'code',maximumFractionDigits:places}).format(a*r.rate);
+ var places=(C.find(function(c){return c.iso===q})||{places:2}).places,n={minimumFractionDigits:places,maximumFractionDigits:places};try{out.textContent=new Intl.NumberFormat(LANG,Object.assign({style:'currency',currency:q,currencyDisplay:'code'},n)).format(a*r.rate)}catch(e){out.textContent=q+' '+new Intl.NumberFormat(LANG,n).format(a*r.rate)}
  line.textContent=T.rateLine.replace('{from}',b).replace('{rate}',fmtRate(r.rate,LANG)).replace('{to}',q)+(r.day?' · '+fmtDay(r.day,LANG):'')}
 function card(p){p.market=mk(p);var o=p.official?'<div class="fig"><span>'+T.official+' · '+T.buy+'</span><b>'+fmtRate(p.official.buy,LANG)+'</b></div><div class="fig"><span>'+T.sell+'</span><b>'+fmtRate(p.official.sell,LANG)+'</b></div>':'';
  var m=p.market?'<div class="fig"><span>'+T.market+'</span><b>'+fmtRate(p.market.rate,LANG)+'</b></div>':'';var day=(p.official||p.market||{}).day;

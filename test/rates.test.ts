@@ -53,7 +53,7 @@ test("the BCU: one request for a range, each block under its own day, the arbitr
   }
 });
 
-test("money: currencies from the platform, rates with four digits that mean something", () => {
+test("money: currencies from locale-atlas's tables, rates with four digits that mean something", () => {
   assert.equal(isKnownCurrency("UYU"), true);
   assert.equal(isKnownCurrency("ZZZ"), false);
   assert.equal(currencyPlaces("JPY"), 0);
