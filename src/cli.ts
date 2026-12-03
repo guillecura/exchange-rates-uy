@@ -1,12 +1,12 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 /**
  *   exchange-rates-uy serve [--port 8787] [--database rates.db]   the server
- *   exchange-rates-uy read [--database rates.db]                  both sources, now
+ *   exchange-rates-uy read [--database rates.db]                  the BCU, now
  *   exchange-rates-uy backfill --from 2018-01-01 [--to …]         the BCU's history
  *
  * The environment configures the rest: ADMIN_TOKEN (the panel), CRON_SECRET,
  * RATES_CURRENCIES and RATES_PAIRS (a new database's first ones), RATES_TIMEZONE,
- * RATES_OFFICIAL_HOURS, RATES_MARKET_HOURS, RATES_TITLE, RATES_LANG.
+ * RATES_OFFICIAL_HOURS, RATES_TITLE, RATES_LANG.
  */
 import { parseArgs } from "node:util";
 import { serve } from "./runtime/node.ts";
@@ -36,7 +36,6 @@ const options: Omit<ExchangeRatesOptions, "sql"> = {
   schedule: {
     timeZone: env.RATES_TIMEZONE ?? DEFAULT_SCHEDULE.timeZone,
     official: { ...DEFAULT_SCHEDULE.official, ...(hours(env.RATES_OFFICIAL_HOURS) ? { hours: hours(env.RATES_OFFICIAL_HOURS)! } : {}) },
-    market: { ...DEFAULT_SCHEDULE.market, ...(hours(env.RATES_MARKET_HOURS) ? { hours: hours(env.RATES_MARKET_HOURS)! } : {}) },
   },
   page: { ...(env.RATES_TITLE ? { title: env.RATES_TITLE } : {}), ...(env.RATES_LANG === "es" || env.RATES_LANG === "en" ? { lang: env.RATES_LANG } : {}) },
 };
@@ -47,7 +46,7 @@ exchange-rates-uy read [--database rates.db]
 exchange-rates-uy backfill --from YYYY-MM-DD [--to YYYY-MM-DD] [--database rates.db]
 
 Environment: ADMIN_TOKEN, CRON_SECRET, RATES_CURRENCIES=USD,UYU,EUR RATES_PAIRS=USD/UYU,EUR/UYU
-RATES_TIMEZONE=America/Montevideo RATES_OFFICIAL_HOURS=10,14,18 RATES_MARKET_HOURS=10,18 RATES_TITLE RATES_LANG=es|en`);
+RATES_TIMEZONE=America/Montevideo RATES_OFFICIAL_HOURS=10,14,18 RATES_TITLE RATES_LANG=es|en`);
   process.exit(values.help ? 0 : 1);
 }
 

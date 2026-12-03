@@ -2,17 +2,24 @@ package uy.exchangerates
 
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import uy.exchangerates.Direct.Companion.marketCross
 
 /**
  * Exchange rates the same way in two modes, like the package's JavaScript and Swift clients:
  *
- * - With a server, `RatesClient(baseUrl, key)` asks an exchange-rates-uy server (github.com/guillecura/exchange-rates-uy),
- *   which keeps the history and the pairs: yours, or one whose key you were given.
+ * - With a server, `RatesClient(baseUrl, key)` asks an exchange-rates-uy server (github.com/guillecura/exchange-rates-uy)
+ *   for the bank's rates, its history and the pairs: yours, or one whose key you were given.
  * - Without one, `RatesClient.direct(pairs)` reads the sources itself, the BCU and ExchangeRate-API, with the same
- *   arithmetic ([Direct]). The market's past days need a server: the source only gives today's.
+ *   arithmetic ([Direct]).
+ *
+ * The market is read by the client either way, with a server or without one: ExchangeRate-API's table for today, the
+ * package's archive for a day gone by (from 2 March 2024). ExchangeRate-API's terms let no server hand its figures on,
+ * so whoever shows them reads them. Show its credit ([Market.credit]) beside its figures.
  *
  *     val rates = RatesClient("https://your-server/api", key = "…")
  *     val alone = RatesClient.direct(listOf("USD/UYU", "EUR/UYU"))
@@ -27,10 +34,12 @@ class RatesClient private constructor(
     private val key: String?,
     private val timeoutMillis: Int,
     private val direct: Direct?,
+    /** Where the market is read from, in both modes: [direct] without a server, a [Direct] of its own with one. */
+    private val reader: Direct,
 ) {
     /** On a server: its API's address (`…/api` included) and, when it asks for one, this app's key. */
     constructor(baseUrl: String, key: String? = null, timeoutMillis: Int = 15_000) :
-        this(baseUrl.trimEnd('/'), key, timeoutMillis, null)
+        this(baseUrl.trimEnd('/'), key, timeoutMillis, null, Direct(emptyList(), emptyList(), timeoutMillis))
 
     companion object {
         /** Without a server: the pairs [pairs] answers and any more currencies to read from the BCU. */
@@ -38,9 +47,13 @@ class RatesClient private constructor(
             pairs: List<String> = listOf("USD/UYU", "EUR/UYU", "ARS/UYU", "BRL/UYU"),
             currencies: List<String> = emptyList(),
             timeoutMillis: Int = 15_000,
-        ): RatesClient = RatesClient(null, null, timeoutMillis, Direct(pairs, currencies, timeoutMillis))
+        ): RatesClient = direct(Direct(pairs, currencies, timeoutMillis))
 
-        internal fun direct(d: Direct): RatesClient = RatesClient(null, null, 15_000, d)
+        internal fun direct(d: Direct): RatesClient = RatesClient(null, null, d.timeoutMillis, d, d)
+
+        /** On a server, with the market read by [reader] (a test's sources). */
+        internal fun server(baseUrl: String, key: String?, reader: Direct): RatesClient =
+            RatesClient(baseUrl.trimEnd('/'), key, reader.timeoutMillis, null, reader)
     }
 
     /** The server's address, or null without one. */
@@ -53,14 +66,26 @@ class RatesClient private constructor(
         direct?.official(date) ?: call("official", mapOf("date" to date))
     }
 
-    /** The market's table on [date] (without a server, only today's). */
-    suspend fun market(date: String? = null): Market = io {
-        direct?.market(date) ?: call("market", mapOf("date" to date))
-    }
+    /**
+     * The market's table on [date] (the last on or before it; today by default), back to 2 March 2024. Read by the
+     * client itself, with a server too: never asked of the server. Its [Market.credit] goes beside its figures.
+     */
+    suspend fun market(date: String? = null): Market = io { reader.market(date) }
 
-    /** The pairs, each with both rates, on [date]. */
-    suspend fun pairs(date: String? = null): List<PairRate> = io {
-        direct?.pairs(date) ?: call<PairsAnswer>("pairs", mapOf("date" to date)).pairs
+    /**
+     * The pairs, each with both rates, on [date]. With a server, its pairs and their official rates, and the market's
+     * read by the client (null for every pair when it cannot be read).
+     */
+    suspend fun pairs(date: String? = null): List<PairRate> {
+        direct?.let { d -> return io { d.pairs(date) } }
+        return coroutineScope {
+            val table = async(Dispatchers.IO) { runCatching { reader.market(date) }.getOrNull() }
+            val kept = io { call<PairsAnswer>("pairs", mapOf("date" to date)).pairs }
+            val m = table.await()
+            kept.map { p ->
+                p.copy(market = m?.let { t -> marketCross(t.perUsd, p.base, p.quote)?.let { MarketRate(t.day, it) } })
+            }
+        }
     }
 
     /** The currencies, named in [lang]. */
@@ -68,15 +93,19 @@ class RatesClient private constructor(
         direct?.currencies(lang ?: "en") ?: call<CurrenciesAnswer>("currencies", mapOf("lang" to lang)).currencies
     }
 
-    /** One pair (`USD/UYU`), day by day, from one source. At most ten years per call. */
+    /**
+     * One pair (`USD/UYU`), day by day, from one source. At most ten years per call. The market's is read by the client
+     * itself, with a server too.
+     */
     suspend fun history(pair: String, from: String? = null, to: String? = null, source: Source = Source.OFFICIAL): List<HistoryDay> = io {
-        direct?.history(pair, from, to, source) ?: call<HistoryAnswer>(
+        if (source == Source.MARKET) reader.history(pair, from, to, source)
+        else direct?.history(pair, from, to, source) ?: call<HistoryAnswer>(
             "pairs/${pair.uppercase().replace("/", "-")}/history",
-            mapOf("from" to from, "to" to to, "source" to source.wire),
+            mapOf("from" to from, "to" to to),
         ).days
     }
 
-    /** An amount in another currency. */
+    /** An amount in another currency. The market's rate is read by the client itself, with a server too. */
     suspend fun convert(
         amount: Double,
         from: String,
@@ -85,9 +114,10 @@ class RatesClient private constructor(
         source: Source = Source.MARKET,
         side: Side? = null,
     ): Conversion = io {
-        direct?.convert(amount, from, to, date, source, side ?: Side.SELL) ?: call(
+        if (source == Source.MARKET) reader.convert(amount, from, to, date, Source.MARKET, Side.SELL)
+        else direct?.convert(amount, from, to, date, Source.OFFICIAL, side ?: Side.SELL) ?: call(
             "convert",
-            mapOf("amount" to amount.toString(), "from" to from, "to" to to, "date" to date, "source" to source.wire, "side" to side?.wire),
+            mapOf("amount" to amount.toString(), "from" to from, "to" to to, "date" to date, "source" to Source.OFFICIAL.wire, "side" to side?.wire),
         )
     }
 

@@ -1,6 +1,5 @@
 import { BCU_QUOTE } from "../rates/bcu.ts";
-import { marketCross, officialCross, type Spread } from "../rates/convert.ts";
-import { plausibleTable, type MarketSource, type MarketTable } from "../rates/market.ts";
+import { officialCross, type Spread } from "../rates/convert.ts";
 import type { BcuReading } from "../rates/bcu.ts";
 import type { Sql } from "./sql.ts";
 
@@ -8,10 +7,10 @@ import type { Sql } from "./sql.ts";
  * Everything the server reads and writes, as plain functions over a `Sql`.
  *
  * Two kinds of thing are kept. What is **chosen**: the currencies and the pairs,
- * which a person adds and orders in the panel. And what the sources **said**: the
- * bank's reading of each kept currency, per day, and the market's whole table, per
- * day. A pair's rate is never stored; it is `officialCross` or `marketCross` on
- * the day's reading when somebody asks.
+ * which a person adds and orders in the panel. And what the bank **said**: its
+ * reading of each kept currency, per day. A pair's rate is never stored; it is
+ * `officialCross` on the day's reading when somebody asks. The market is not kept
+ * (2.0): the clients read it, since ExchangeRate-API's terms let no server hand it on.
  */
 
 export interface Currency {
@@ -36,13 +35,6 @@ export interface OfficialDay {
   day: string;
   perLocal: Record<string, Spread>;
   published: Record<string, Spread>;
-}
-
-export interface MarketDay {
-  day: string;
-  perUsd: Record<string, number>;
-  /** Whose table: ExchangeRate-API's on its day, or a past day from the package's archive (`pastMarketTable`). */
-  source: MarketSource;
 }
 
 export interface Run {
@@ -149,27 +141,6 @@ export async function keepOfficial(sql: Sql, readings: readonly BcuReading[]): P
   return rows.length;
 }
 
-/**
- * Keeps a market table; answers how many rows it wrote. A past table is kept for good (nothing writes over it), so it
- * is kept only when it is plausible as a whole (`plausibleTable`), and nothing of it otherwise; and only for the
- * currencies in `only` when given (the ones whose past is kept, `pastCurrencies`): the archive answers the rest.
- */
-export async function keepMarket(sql: Sql, table: MarketTable, only?: readonly string[]): Promise<number> {
-  const source = table.source ?? "live";
-  if (source === "past" && !plausibleTable(table.perUsd)) return 0;
-  const kept = only && source === "past" ? new Set(only) : null;
-  // A live table is the market's word on its day and replaces whatever was there; a past one only fills a gap.
-  const write = source === "live"
-    ? `insert into {market} (day, iso, per_usd, fetched_at, source) values (?, ?, ?, ?, ?)
-       on conflict (day, iso) do update set per_usd = excluded.per_usd, fetched_at = excluded.fetched_at, source = excluded.source`
-    : `insert into {market} (day, iso, per_usd, fetched_at, source) values (?, ?, ?, ?, ?) on conflict (day, iso) do nothing`;
-  const rows = Object.entries(table.perUsd)
-    .filter(([iso, v]) => /^[A-Z]{3}$/.test(iso) && Number.isFinite(Number(v)) && Number(v) > 0 && (!kept || kept.has(iso)))
-    .map(([iso, v]) => [write, [table.day, iso, Number(v), table.fetchedAt, source]] as const);
-  for (let i = 0; i < rows.length; i += 100) await sql.batch(rows.slice(i, i + 100));
-  return rows.length;
-}
-
 /** The bank's last reading on or before `day`, or nothing. */
 export async function officialOn(sql: Sql, day: string): Promise<OfficialDay | null> {
   const rows = await sql.all<{ day: string; iso: string; buy: number; sell: number; usd: number | null }>(
@@ -181,42 +152,6 @@ export async function officialOn(sql: Sql, day: string): Promise<OfficialDay | n
   for (const r of rows) {
     out.perLocal[r.iso] = { buy: r.buy, sell: r.sell };
     if (r.usd) out.published[`${r.iso}/USD`] = { buy: r.usd, sell: r.usd };
-  }
-  return out;
-}
-
-/** The market's last table on or before `day`, or nothing. */
-export async function marketOn(sql: Sql, day: string): Promise<MarketDay | null> {
-  const rows = await sql.all<{ day: string; iso: string; per_usd: number; source: string }>(
-    `select day, iso, per_usd, source from {market} where day = (select max(day) from {market} where day <= ?)`,
-    [day],
-  );
-  if (!rows.length) return null;
-  return {
-    day: rows[0]!.day,
-    perUsd: Object.fromEntries([["USD", 1], ...rows.map((r) => [r.iso, r.per_usd] as const)]),
-    source: rows.some((r) => r.source === "live") ? "live" : "past",
-  };
-}
-
-/** The newest live market day kept, or nothing. */
-export async function newestLiveMarket(sql: Sql): Promise<string | null> {
-  const [row] = await sql.all<{ day: string | null }>(`select max(day) as day from {market} where source = 'live'`);
-  return row?.day ?? null;
-}
-
-/**
- * The days from `from` up to the day before `to` with no market table kept. Every table kept has the peso (a past one
- * is kept only plausible, `plausibleTable`; ExchangeRate-API's always has it), so its rows say which days are: one row
- * a day by the (iso, day) index once it is built (`ISO_DAY_INDEXES`), every row of those days by the day's key before.
- * Asked once per version (`fillPastMarket`).
- */
-export async function unkeptMarketDays(sql: Sql, from: string, to: string): Promise<string[]> {
-  const rows = await sql.all<{ day: string }>(`select day from {market} where iso = 'UYU' and day >= ? and day < ?`, [from, to]);
-  const kept = new Set(rows.map((r) => r.day));
-  const out: string[] = [];
-  for (let d = from; d < to; d = new Date(Date.parse(`${d}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
-    if (!kept.has(d)) out.push(d);
   }
   return out;
 }
@@ -242,15 +177,6 @@ export interface HistoryDay {
   day: string;
   buy: number;
   sell: number;
-  /** The market's: `live` when every figure it was worked out from is ExchangeRate-API's, `past` otherwise. */
-  source?: MarketSource;
-}
-
-/** One currency's day from the market: how many buy a dollar, and whether ExchangeRate-API said so (`live`). */
-export interface MarketPoint {
-  day: string;
-  perUsd: number;
-  live: boolean;
 }
 
 /** One currency's day from the bank: in pesos, buying and selling, and the dollars per unit it published (`usd`). */
@@ -261,95 +187,67 @@ export interface OfficialPoint {
   usd: number | null;
 }
 
-export type SeriesKind = "official" | "market";
-export type Point<K extends SeriesKind> = K extends "market" ? MarketPoint : OfficialPoint;
-
-const MARKET_COLUMNS = "day, iso, per_usd, source";
 const OFFICIAL_COLUMNS = "day, iso, buy, sell, usd";
 
-/** One row of either source as read, turned into that source's point. */
-function point<K extends SeriesKind>(kind: K, r: Record<string, unknown>): Point<K> {
-  return (kind === "market"
-    ? { day: String(r.day), perUsd: Number(r.per_usd), live: r.source === "live" }
-    : { day: String(r.day), buy: Number(r.buy), sell: Number(r.sell), usd: r.usd === null || r.usd === undefined ? null : Number(r.usd) }) as Point<K>;
+/** One row as read, turned into a point. */
+function point(r: Record<string, unknown>): OfficialPoint {
+  return { day: String(r.day), buy: Number(r.buy), sell: Number(r.sell), usd: r.usd === null || r.usd === undefined ? null : Number(r.usd) };
 }
 
 /**
- * One currency's days from one source, oldest first, from `from` on (up to the day before `before`, when given). By the
+ * One currency's days from the bank, oldest first, from `from` on (up to the day before `before`, when given). By the
  * (iso, day) index, that currency's rows and nothing else, so it is asked only once that index is built
  * (`ISO_DAY_INDEXES`): what the history kept in memory reads (`seriesCache`).
  */
-export async function currencySeries<K extends SeriesKind>(sql: Sql, kind: K, iso: string, from: string, before?: string): Promise<Point<K>[]> {
+export async function currencySeries(sql: Sql, iso: string, from: string, before?: string): Promise<OfficialPoint[]> {
   const rows = await sql.all<Record<string, unknown>>(
-    `select ${kind === "market" ? MARKET_COLUMNS : OFFICIAL_COLUMNS} from {${kind}} where iso = ? and day >= ?${before === undefined ? "" : " and day < ?"} order by day`,
+    `select ${OFFICIAL_COLUMNS} from {official} where iso = ? and day >= ?${before === undefined ? "" : " and day < ?"} order by day`,
     before === undefined ? [iso, from] : [iso, from, before],
   );
-  return rows.map((r) => point(kind, r));
+  return rows.map(point);
 }
 
 /**
- * A few currencies' days from one source between two days, in one read, by currency. By the (iso, day) index when it
- * is built; before, by the (day, iso) key: every currency of each day in the range, as a pair's history always read.
+ * A few currencies' days from the bank between two days, in one read, by currency. By the (iso, day) index when it is
+ * built; before, by the (day, iso) key: every currency of each day in the range, as a pair's history always read.
  */
-export async function seriesBetween<K extends SeriesKind>(
+export async function seriesBetween(
   sql: Sql,
-  kind: K,
   isos: readonly string[],
   from: string,
   to: string,
-): Promise<Map<string, Point<K>[]>> {
-  const out = new Map<string, Point<K>[]>(isos.map((iso) => [iso, []]));
+): Promise<Map<string, OfficialPoint[]>> {
+  const out = new Map<string, OfficialPoint[]>(isos.map((iso) => [iso, []]));
   if (!isos.length) return out;
   const rows = await sql.all<Record<string, unknown>>(
-    `select ${kind === "market" ? MARKET_COLUMNS : OFFICIAL_COLUMNS} from {${kind}}
+    `select ${OFFICIAL_COLUMNS} from {official}
      where iso in (${isos.map(() => "?").join(", ")}) and day between ? and ? order by day`,
     [...isos, from, to],
   );
-  for (const r of rows) out.get(String(r.iso))?.push(point(kind, r));
+  for (const r of rows) out.get(String(r.iso))?.push(point(r));
   return out;
 }
 
-/** The currencies a pair's history reads: the dollar is one dollar on the market and the peso one peso at the bank. */
-export function seriesIsos(kind: SeriesKind, base: string, quote: string): string[] {
-  const unit = kind === "market" ? "USD" : BCU_QUOTE;
-  const isos = [...new Set([base, quote].filter((c) => c !== unit))];
-  if (kind === "market" && !isos.length) isos.push(unit);
-  return isos;
+/** The currencies a pair's history reads: the peso is one peso at the bank. */
+export function seriesIsos(base: string, quote: string): string[] {
+  return [...new Set([base, quote].filter((c) => c !== BCU_QUOTE))];
 }
 
 /**
- * A pair's rate on each day, out of its two currencies' days (`series`, oldest first). The dollar is one dollar on the
- * market and the peso one peso at the bank, so neither is read for them: a market pair with the dollar is the other
- * currency's days, a bank pair with the peso the other's. Oldest first.
+ * A pair's rate on each day, out of its two currencies' days (`series`, oldest first). The peso is one peso at the
+ * bank, so it is not read: a pair with the peso is the other currency's days. Oldest first.
  */
-export async function pairHistory<K extends SeriesKind>(
-  kind: K,
+export async function pairHistory(
   base: string,
   quote: string,
-  series: (iso: string) => Promise<readonly Point<K>[]>,
+  series: (iso: string) => Promise<readonly OfficialPoint[]>,
 ): Promise<HistoryDay[]> {
-  const isos = seriesIsos(kind, base, quote);
+  const isos = seriesIsos(base, quote);
   const loaded = await Promise.all(isos.map((iso) => series(iso)));
-  if (kind === "market") {
-    const byDay = new Map<string, { perUsd: Record<string, number>; live: boolean }>();
-    loaded.forEach((points, i) => {
-      for (const p of points as readonly MarketPoint[]) {
-        const d = byDay.get(p.day) ?? { perUsd: { USD: 1 }, live: true };
-        d.perUsd[isos[i]!] = p.perUsd;
-        d.live &&= p.live;
-        byDay.set(p.day, d);
-      }
-    });
-    return [...byDay.keys()].sort().flatMap((day) => {
-      const d = byDay.get(day)!;
-      const rate = marketCross(d.perUsd, base, quote);
-      return rate === null ? [] : [{ day, buy: rate, sell: rate, source: d.live ? "live" as const : "past" as const }];
-    });
-  }
   const byDay = new Map<string, OfficialDay>();
   loaded.forEach((points, i) => {
     const iso = isos[i]!;
-    for (const p of points as readonly OfficialPoint[]) {
+    for (const p of points) {
       const d = byDay.get(p.day) ?? { day: p.day, perLocal: { [BCU_QUOTE]: { buy: 1, sell: 1 } }, published: {} };
       d.perLocal[iso] = { buy: p.buy, sell: p.sell };
       if (p.usd) d.published[`${iso}/USD`] = { buy: p.usd, sell: p.usd };
@@ -363,10 +261,10 @@ export async function pairHistory<K extends SeriesKind>(
   });
 }
 
-/** One pair's rate per day between two days, from one source, read from the database as it is asked (no memory): one read. */
-export async function history(sql: Sql, kind: SeriesKind, base: string, quote: string, from: string, to: string): Promise<HistoryDay[]> {
-  const read = await seriesBetween(sql, kind, seriesIsos(kind, base, quote), from, to);
-  return pairHistory(kind, base, quote, async (iso) => read.get(iso) ?? []);
+/** One pair's rate per day between two days, read from the database as it is asked (no memory): one read. */
+export async function history(sql: Sql, base: string, quote: string, from: string, to: string): Promise<HistoryDay[]> {
+  const read = await seriesBetween(sql, seriesIsos(base, quote), from, to);
+  return pairHistory(base, quote, async (iso) => read.get(iso) ?? []);
 }
 
 // MARK: The clock and the log
@@ -394,9 +292,8 @@ export async function runs(sql: Sql, limit = 20): Promise<Run[]> {
   return rows.map((r) => ({ at: Number(r.at), job: r.job, ok: bool(r.ok), detail: r.detail ? JSON.parse(r.detail) : null }));
 }
 
-/** The newest day each source has, for the status line. */
-export async function freshest(sql: Sql): Promise<{ official: string | null; market: string | null }> {
+/** The newest day the bank has, for the status line. */
+export async function freshest(sql: Sql): Promise<{ official: string | null }> {
   const [o] = await sql.all<{ day: string | null }>(`select max(day) as day from {official}`);
-  const [m] = await sql.all<{ day: string | null }>(`select max(day) as day from {market}`);
-  return { official: o?.day ?? null, market: m?.day ?? null };
+  return { official: o?.day ?? null };
 }

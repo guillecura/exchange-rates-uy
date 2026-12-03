@@ -32,17 +32,99 @@ final class RatesClientTests: XCTestCase {
         XCTAssertEqual(bank.perLocal["USD"], Spread(buy: 39.5, sell: 41.9))
     }
 
-    func testMarketAndPesosPerUnit() async throws {
-        Stub.answer = { _ in (200, #"{"date":"2026-11-25","day":"2026-11-24","perUsd":{"USD":1,"UYU":40.5,"EUR":0.81},"base":"USD","credit":{"label":"Rates By Exchange Rate API","href":"https://www.exchangerate-api.com"}}"#) }
+    /// Every URL asked for, and whether any went to the server.
+    final class Asked: @unchecked Sendable {
+        var urls: [String] = []
+        var server: [String] { urls.filter { $0.hasPrefix("https://rates.example/") } }
+    }
+
+    /// The sources (`sources()`), and the server's /pairs and /convert as a 2.0 server answers them: no market.
+    func serverAndSources(_ asked: Asked, market: Bool = true) {
+        sources()
+        let read = Stub.answer
+        Stub.answer = { req in
+            let url = req.url?.absoluteString ?? ""
+            asked.urls.append(url)
+            if req.url?.host == "rates.example" {
+                if req.url?.path == "/api/pairs" {
+                    return (200, #"{"date":"2026-11-25","pairs":[{"pair":"USD/UYU","base":"USD","quote":"UYU","favourite":true,"official":{"day":"2026-11-24","buy":39.5,"sell":41.9}},{"pair":"EUR/JPY","base":"EUR","quote":"JPY","favourite":false,"official":null}]}"#)
+                }
+                if req.url?.path == "/api/convert" {
+                    return (200, #"{"amount":100,"from":"USD","to":"UYU","date":"2026-11-25","day":"2026-11-24","source":"official","side":"buy","rate":39.5,"result":3950}"#)
+                }
+                return (410, #"{"error":"the market is not served here"}"#)
+            }
+            if req.url?.host == "open.er-api.com", !market { return (500, "") }
+            return read(req)
+        }
+    }
+
+    func testMarketAndPesosPerUnitReadByTheClient() async throws {
+        let asked = Asked()
+        serverAndSources(asked)
         let market = try await client().market()
         XCTAssertEqual(market.perLocal()["USD"], 40.5)
-        XCTAssertEqual(market.perLocal()["EUR"]!, 50, accuracy: 1e-9)
+        XCTAssertEqual(market.perLocal()["EUR"]!, 40.5 / 0.86, accuracy: 1e-9)
         XCTAssertEqual(market.credit.label, "Rates By Exchange Rate API")
+        XCTAssertEqual(market.source, "live")
+        let past = try await client().market(date: "2026-11-22")
+        XCTAssertEqual(past.source, "past")
+        XCTAssertEqual(past.credit.label, "exchange-rates-uy")
+        XCTAssertEqual(asked.server, [], "the market is never asked of the server")
+    }
+
+    func testPairsMergeTheServersOfficialWithTheClientsMarket() async throws {
+        let asked = Asked()
+        serverAndSources(asked)
+        let pairs = try await client().pairs(date: "2026-11-25")
+        XCTAssertEqual(pairs.map(\.pair), ["USD/UYU", "EUR/JPY"])
+        XCTAssertEqual(pairs[0].official, OfficialRate(day: "2026-11-24", buy: 39.5, sell: 41.9))
+        XCTAssertNil(pairs[1].official)
+        XCTAssertFalse(pairs[1].favourite)
+        XCTAssertEqual(asked.server, ["https://rates.example/api/pairs?date=2026-11-25"])
+        // The 25th is before today, so the market's table is the archive's (or ExchangeRate-API's from its own day on).
+        let m = try await client().market(date: "2026-11-25")
+        XCTAssertEqual(pairs[0].market, MarketRate(day: m.day, rate: Direct.marketCross(m.perUsd, "USD", "UYU")!))
+        XCTAssertEqual(pairs[1].market?.rate ?? 0, Direct.marketCross(m.perUsd, "EUR", "JPY") ?? 0, accuracy: 1e-9)
+    }
+
+    func testPairsWithoutTheMarketWhenItCannotBeRead() async throws {
+        let asked = Asked()
+        serverAndSources(asked, market: false)
+        let pairs = try await client().pairs()
+        XCTAssertEqual(pairs.map(\.pair), ["USD/UYU", "EUR/JPY"])
+        XCTAssertEqual(pairs[0].official?.sell, 41.9)
+        XCTAssertEqual(pairs.map(\.market), [nil, nil])
+    }
+
+    func testConvertAndHistoryAtTheMarketAskNothingOfTheServer() async throws {
+        let asked = Asked()
+        serverAndSources(asked)
+        let rates = client()
+        let market = try await rates.convert(1, from: "eur", to: "jpy")
+        XCTAssertEqual(market.rate, 155 / 0.86, accuracy: 1e-9)
+        XCTAssertEqual(market.source, "market")
+        XCTAssertNil(market.side)
+        let days = try await rates.history("USD/UYU", from: "2026-11-21", to: "2026-11-24", source: .market)
+        XCTAssertEqual(days.map(\.day), ["2026-11-21", "2026-11-22", "2026-11-23"])
+        XCTAssertEqual(days.map(\.buy), [40, 40, 40.5])
+        XCTAssertEqual(days.map(\.source), ["past", "past", "live"])
+        XCTAssertEqual(asked.server, [])
+        XCTAssertFalse(asked.urls.isEmpty, "the sources were read")
+    }
+
+    func testConvertAtTheBanksRateAsksTheServer() async throws {
+        let asked = Asked()
+        serverAndSources(asked)
+        let official = try await client().convert(100, from: "USD", to: "UYU", date: "2026-11-25", source: .official, side: .buy)
+        XCTAssertEqual(official.result, 3950)
+        XCTAssertEqual(asked.urls, ["https://rates.example/api/convert?amount=100.0&date=2026-11-25&from=USD&side=buy&source=official&to=UYU"])
     }
 
     func testHistoryPath() async throws {
         Stub.answer = { req in
             XCTAssertEqual(req.url?.path, "/api/pairs/USD-UYU/history")
+            XCTAssertEqual(req.url?.query, "from=2026-11-01", "the bank's history: no source asked")
             return (200, #"{"days":[{"day":"2026-11-24","buy":39.5,"sell":41.9}]}"#)
         }
         let days = try await client().history("usd/uyu", from: "2026-11-01")
@@ -173,7 +255,7 @@ final class RatesClientTests: XCTestCase {
         XCTAssertEqual(past.perUsd["UYU"], 40.19)
         XCTAssertEqual(asked, (Direct.archiveURLs("2026-10") + Direct.floatingArchiveURLs("2026-10").prefix(1)).map(\.absoluteString))
         XCTAssertEqual(Direct.floatingArchiveURLs("2026-10").map(\.absoluteString), [
-            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/2026-10.json",
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json",
         ])
     }

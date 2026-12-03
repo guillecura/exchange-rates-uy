@@ -60,7 +60,7 @@ test("a month the archive does not have at this version is asked for once, not o
   forgetArchive();
 });
 
-test("with `floating` (a client without a server), a month this version's archive lacks comes from the newest release, each day still only plausible", async () => {
+test("with `floating` (what the clients read), a month this version's archive lacks comes from the newest release, each day still only plausible", async () => {
   forgetArchive();
   const asked: string[] = [];
   const fetcher = (async (input: RequestInfo | URL) => {
@@ -73,12 +73,12 @@ test("with `floating` (a client without a server), a month this version's archiv
   assert.deepEqual([t?.day, t?.perUsd.UYU], ["2027-02-09", 40.9], "the 10th has a negative: the 9th answers");
   assert.deepEqual(asked, [...archiveUrls("2027-02"), floatingArchiveUrls("2027-02")[0]], "this version's two first, then the newest release's");
   assert.deepEqual(floatingArchiveUrls("2027-02"), [
-    "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/2027-02.json",
+    "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2027-02.json",
     "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2027-02.json",
   ]);
 
-  // Without it (a server), the same month is this version's only (remembered: it has none), and what the floating
-  // copy said is never answered.
+  // Without it, the same month is this version's only (remembered: it has none), and what the floating copy said is
+  // never answered.
   asked.length = 0;
   assert.equal(await pastMarketTable("2027-02-10", fetcher), null);
   assert.equal(await archivedMarketDay("2027-02-09", fetcher), "absent");
@@ -122,7 +122,7 @@ test("with `floating`, a day this version's month lacks (a release cut mid-month
   assert.equal((await pastMarketTable("2026-12-05", fetcher, { floating: true }))?.perUsd.UYU, 40.05, "a day this version has: its own");
   assert.equal(asked.length, 2, "each copy read once");
 
-  // A server: this version's copy only, whatever the newest release's says.
+  // Without `floating`: this version's copy only, whatever the newest release's says.
   assert.equal((await pastMarketTable("2026-12-12", fetcher))?.day, "2026-12-09");
   assert.equal(await pastMarketTable("2026-12-20", fetcher), null, "nothing within a week before it in this version's");
   assert.equal(await archivedMarketDay("2026-12-19", fetcher), "absent");
@@ -189,7 +189,7 @@ test("a month read again that cannot be read keeps the days it had, and is asked
   forgetArchive();
 });
 
-test("the ticks' read of exactly one day: its table, `absent` when this version's archive has none it believes (for good), `failed` when it could not be read", async () => {
+test("the read of exactly one day: its table, `absent` when this version's archive has none it believes (for good), `failed` when it could not be read", async () => {
   const month = (status: number) => (async () => status === 200
     ? Response.json({ base: "USD", month: "2025-06", days: { "2025-06-15": { USD: 1, UYU: 40.15 }, "2025-06-16": { USD: 1, EUR: 0.9 } } })
     : new Response("", { status })) as typeof fetch;

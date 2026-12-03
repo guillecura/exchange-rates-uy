@@ -1,6 +1,8 @@
 /**
- * The server: the readings kept in a database, the API, the public page and the
- * panel, as one `fetch(request)` and one `tick(now)`. Nothing here knows where it
+ * The server: the bank's readings kept in a database, the API, the public page and
+ * the panel, as one `fetch(request)` and one `tick(now)`. The market is not here
+ * (2.0): ExchangeRate-API's terms let no server hand its figures on, so the clients
+ * and the page read it themselves. Nothing here knows where it
  * runs, so it runs wherever a backend is:
  *
  *   const rates = createExchangeRates({ sql, adminToken: "…" });
@@ -13,7 +15,7 @@
  * holds `fetch` as it is; the README has each one.
  */
 import { handleApi, same, type Access } from "./api.ts";
-import { DEFAULT_SCHEDULE, backfill, readMarket, readOfficial, tick, localTime, type Schedule } from "./read.ts";
+import { DEFAULT_SCHEDULE, backfill, readOfficial, tick, localTime, type Schedule } from "./read.ts";
 import { seriesCache } from "./series.ts";
 import { migrate, withTables, type Sql } from "./sql.ts";
 import { seed } from "./store.ts";
@@ -45,25 +47,8 @@ export interface ExchangeRatesOptions {
    * `CRON_SECRET` this way). The admin token works there too.
    */
   cronSecret?: string;
-  /** When each source is read: which hours, which weekdays, in which time zone. */
+  /** When the bank is read: which hours, which weekdays, in which time zone. */
   schedule?: Schedule;
-  /**
-   * How many of the market's past days each tick fills in, newest first, back to 2 March 2024 (`fillPastMarket`); 0
-   * turns it off. 2 by default: the past is complete within a week. A day asked for before then is answered from the
-   * archive, not kept: only the ticks write the past. A day they could not keep is asked for again (`fillPastMarket`):
-   * up to as many again per tick while the archive could not be read, and after an upgrade if the archive lacked it.
-   */
-  pastMarketPerTick?: number;
-  /**
-   * The currencies whose market past is kept (each past day's rows): every pair's by default, retired ones too, and
-   * always the dollar and the peso. A pair's market history reads only what is kept, so it reaches back for these;
-   * any other currency's past day (`/market?date=`, `convert`, `pairs`) is answered from the archive, never kept.
-   * Today's table and the last week's are kept whole (every currency), for the converter; an older whole table is
-   * cut down to these, a day per tick, once the archive of the version running has that very day (`prunePastMarket`;
-   * a day after the archive's end stays whole until an upgrade). A currency added here (or a pair added with a new one)
-   * has its past filled in by the ticks.
-   */
-  pastCurrencies?: readonly string[];
   /** What a new, empty database starts with; the panel and the admin API change it after. */
   seed?: { currencies: readonly string[]; pairs: readonly string[] };
   /** The pages' title, tagline, footer and language. */
@@ -89,7 +74,7 @@ export interface ExchangeRatesOptions {
 /** One API request, as `observe` is told of it. */
 export interface ApiEvent {
   at: number;
-  /** The endpoint, without values: `pairs`, `pairs/history`, `convert`, `official`, `market`, `currencies`, `status`, `admin`, `tick`. */
+  /** The endpoint, without values: `pairs`, `pairs/history`, `convert`, `official`, `currencies`, `status`, `admin`, `tick`. */
   route: string;
   method: string;
   status: number;
@@ -124,7 +109,7 @@ export function createExchangeRates(o: ExchangeRatesOptions) {
   const series = seriesCache(sql);
   // Forgotten when a tick kept or cut something (most ticks do neither), or failed partway.
   const runTick = (now = new Date()) =>
-    prepare().then(() => tick(sql, now, schedule, o.pastMarketPerTick ?? 2, o.pastCurrencies)).then(
+    prepare().then(() => tick(sql, now, schedule)).then(
       (done) => {
         if (done.length) series.clear();
         return done;
@@ -150,7 +135,7 @@ export function createExchangeRates(o: ExchangeRatesOptions) {
     const url = new URL(req.url);
     const api = await handleApi(req, sql, {
       base, schedule, authorize, mayTick, tick: () => runTick(), maxAge: o.maxAge ?? 300, access: o.access,
-      pastCurrencies: o.pastCurrencies, history: series.history, changed: series.clear,
+      history: series.history, changed: series.clear,
     });
     if (api) {
       if (o.observe && req.method !== "OPTIONS") {
@@ -174,12 +159,12 @@ export function createExchangeRates(o: ExchangeRatesOptions) {
     fetch,
     /** Reads whatever is due at `now`; answers the slots it read. */
     tick: runTick,
-    /** Both sources, now, whatever the clock says. */
+    /** The bank, now, whatever the clock says. */
     async read() {
       await prepare();
       const today = localTime(new Date(), schedule.timeZone).day;
       try {
-        return { official: await readOfficial(sql, today), market: await readMarket(sql) };
+        return { official: await readOfficial(sql, today) };
       } finally {
         series.clear();
       }

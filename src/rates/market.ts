@@ -20,6 +20,12 @@ import { VERSION } from "../version.ts";
  * The endpoint answers with every currency against the dollar in a single request,
  * and there is no walk back like the BCU's: it always has a figure, it is never
  * shut on a holiday, and what it says about how fresh it is comes in the answer.
+ *
+ * Its terms let anybody use its figures, for money too, but not hand them on: no
+ * product or service may give programmatic access to them. So a server never reads
+ * it for its API (since 2.0): whoever shows the figures reads them here, from the
+ * app, the page or the backend that shows them, with the credit beside them. The
+ * clients do (`direct.ts`), with a server or without one.
  */
 
 const ERAPI_URL = "https://open.er-api.com/v6/latest/USD";
@@ -52,8 +58,8 @@ export interface MarketTable {
 
 export type MarketSource = "live" | "past";
 
-export async function marketTable(): Promise<MarketTable | null> {
-  const answer = await fetch(ERAPI_URL, { signal: AbortSignal.timeout(PATIENCE) });
+export async function marketTable(fetcher: typeof fetch = fetch): Promise<MarketTable | null> {
+  const answer = await fetcher(ERAPI_URL, { signal: AbortSignal.timeout(PATIENCE) });
   if (!answer.ok) return null;
 
   const body = (await answer.json()) as ErApi;
@@ -78,13 +84,12 @@ export async function marketTable(): Promise<MarketTable | null> {
  * `data/market/YYYY-MM.json`: every currency against the dollar, once a day since
  * 2 March 2024, public-domain reference rates (within about one percent of
  * ExchangeRate-API's) kept in the repository and published with the package every
- * month (`scripts/archive.ts`). It is read as **this version** shipped it: from npm
- * through jsDelivr (`exchange-rates-uy@<version>`), or from the repository's tag
- * (`v<version>`) when jsDelivr fails, a month a request, kept in memory. A server
- * never reads a newer copy: what it keeps for good is what its own version says. A
- * client without a server keeps nothing, so a day this version's archive does not
- * have (a month after it, or the rest of a month it was cut in) it reads from the
- * newest release instead (`floating`), each day still taken only whole and plausible.
+ * month (`scripts/archive.ts`). It is read as **this version** shipped it: from npm through jsDelivr
+ * (`exchange-rates-uy@<version>`), or from the repository's tag (`v<version>`) when
+ * jsDelivr fails, a month a request, kept in memory. A day this version's archive does
+ * not have (a month after it, or the rest of a month it was cut in) is read from the
+ * newest release instead (`floating`), each day still
+ * taken only whole and plausible. Being CC0, it is the one table a server may hand on.
  */
 export const PAST_MARKET_FROM = "2024-03-02";
 
@@ -111,20 +116,19 @@ export const archiveUrls = (month: string) => [
 ];
 
 /**
- * The newest release's copy (`@1` on npm, the repository's `main`), which grows every month. Only a client without a
- * server reads it (`pastMarketTable(day, fetch, { floating: true })`), and only for a day `archiveUrls` cannot give (its
- * month lacks the day, or there is no such month): it keeps nothing, so a newer day answers and is forgotten. A server
- * never does (`marketFor`, the ticks).
+ * The newest release's copy (`@2` on npm, the repository's `main`), which grows every month. A client reads it
+ * (`pastMarketTable(day, fetch, { floating: true })`) only for a day `archiveUrls` cannot give (its month lacks the day,
+ * or there is no such month): it keeps nothing, so a newer day answers and is forgotten.
  */
 export const floatingArchiveUrls = (month: string) => [
-  `https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/${month}.json`,
+  `https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/${month}.json`,
   `https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/${month}.json`,
 ];
 
 /**
  * Whether a past day's table can be believed: the peso is in it, the dollar is one dollar, and every entry is an ISO
- * code with a finite number above zero. A past table is answered as it is and kept for good (`keepMarket` never writes
- * over a past day), so one that is not plausible is refused whole, not in part.
+ * code with a finite number above zero. A past table is answered as it is, so one that is not plausible is refused
+ * whole, not in part.
  */
 export function plausibleTable(perUsd: unknown): perUsd is Record<string, number> {
   if (!perUsd || typeof perUsd !== "object" || Array.isArray(perUsd)) return false;
@@ -146,10 +150,7 @@ interface KeptMonth {
   next: number;
 }
 
-/**
- * The copies of months read, by month: this version's under the month, the newest release's apart (`YYYY-MM floating`),
- * so a server, which never reads that one, never answers from it.
- */
+/** The copies of months read, by month: this version's under the month, the newest release's apart (`YYYY-MM floating`). */
 const months = new Map<string, KeptMonth>();
 /** A month read again after this long when a day asked for is not in it. */
 const STALE = 6 * 3_600_000;
@@ -215,9 +216,8 @@ function dayIn(file: MonthRead, day: string): MarketTable | "absent" | "failed" 
 /** Options for `pastMarketTable`. */
 export interface PastMarketOptions {
   /**
-   * Also read the newest release's copy (`floatingArchiveUrls`) for a day this version's archive cannot give (its month
-   * lacks the day, or this version has no such month). For a client without a server (`createRatesClient` with no
-   * `baseUrl`), which keeps nothing; never a server, which keeps what it answers for good.
+   * Also read the newest release's copy (`floatingArchiveUrls`) for a day this version's archive cannot give (its month lacks
+   * the day, or this version has no such month). What the clients do: they keep nothing for good.
    */
   floating?: boolean;
 }
@@ -245,29 +245,9 @@ async function nearDay(day: string, fetcher: typeof fetch, floating: boolean): P
 }
 
 /**
- * Whether this version's archive has a plausible table for any day after `day`: in its month, or in a month after it,
- * looked at one at a time (each read once, as kept) until one has such a day, is not in this version (its end: `false`)
- * or comes after this month. `failed` when a month could not be read (asking again may tell). How the server's ticks
- * tell a gap in the archive, however long, from its end (`prunePastMarket`).
- */
-export async function archivedMarketAfter(day: string, fetcher: typeof fetch = fetch): Promise<boolean | "failed"> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
-  const last = new Date().toISOString().slice(0, 7);
-  let month = day < PAST_MARKET_FROM ? PAST_MARKET_FROM.slice(0, 7) : day.slice(0, 7);
-  while (month <= last) {
-    const file = await monthOf(month, archiveUrls(month), month, month === day.slice(0, 7) ? day : `${month}-01`, fetcher);
-    if (typeof file !== "object") return file === "failed" ? "failed" : false;
-    if (Object.entries(file.days).some(([d, t]) => d > day && plausibleTable(t))) return true;
-    const [y, m] = month.split("-").map(Number) as [number, number];
-    month = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
-  }
-  return false;
-}
-
-/**
- * Exactly `day`'s table in this version's archive, for the server's ticks, which keep it: the table; `absent` when this
- * version's archive has no plausible table for that day (asking again under this version cannot change that); `failed`
- * when the archive could not be read (asking again may).
+ * Exactly `day`'s table in this version's archive: the table; `absent` when this version's archive has no plausible
+ * table for that day (asking again under this version cannot change that); `failed` when the archive could not be read
+ * (asking again may).
  */
 export async function archivedMarketDay(day: string, fetcher: typeof fetch = fetch): Promise<MarketTable | "absent" | "failed"> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < PAST_MARKET_FROM) return "absent";
@@ -275,9 +255,9 @@ export async function archivedMarketDay(day: string, fetcher: typeof fetch = fet
 }
 
 /**
- * `day`'s table: from this version's copy of its month; with `floating` (a client without a server), when that copy
- * lacks the day or has no plausible table for it, or there is no such copy, from the newest release's, which is read
- * and kept on its own. Each day only whole and plausible.
+ * `day`'s table: from this version's copy of its month; with `floating` (a client), when that copy lacks the day or
+ * has no plausible table for it, or there is no such copy, from the newest release's, which is read and kept on its own.
+ * Each day only whole and plausible.
  */
 async function archivedDay(day: string, fetcher: typeof fetch, floating: boolean): Promise<MarketTable | "absent" | "failed"> {
   const month = day.slice(0, 7);

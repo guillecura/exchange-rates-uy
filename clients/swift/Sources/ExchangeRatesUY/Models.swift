@@ -50,7 +50,8 @@ public struct MarketRate: Codable, Equatable, Sendable {
     public let rate: Double
 }
 
-/// One of the server's pairs with both rates.
+/// A pair with both rates: the bank's (the server's, with one) and the market's, always read by the client. A server's
+/// pairs carry no `market` (ExchangeRate-API's terms let no server hand its figures on): the client adds it.
 public struct PairRate: Codable, Equatable, Sendable {
     public let pair: String
     public let base: String

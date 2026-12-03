@@ -2,10 +2,14 @@ import Foundation
 
 /// Exchange rates the same way in two modes, like the package's JavaScript and Kotlin clients:
 ///
-/// - With a server, `RatesClient(baseURL:key:)` asks an exchange-rates-uy server (github.com/guillecura/exchange-rates-uy),
-///   which keeps the history and the pairs: yours, or one whose key you were given.
+/// - With a server, `RatesClient(baseURL:key:)` asks an exchange-rates-uy server (github.com/guillecura/exchange-rates-uy)
+///   for the bank's rates, its history and the pairs: yours, or one whose key you were given.
 /// - Without one, `RatesClient(pairs:)` reads the sources itself, the BCU and ExchangeRate-API, with the same arithmetic
-///   (`Direct.swift`). The market's past days need a server: the source only gives today's.
+///   (`Direct.swift`).
+///
+/// The market is always read by the client, with a server or without one, because ExchangeRate-API's terms let no server
+/// hand its figures on: its table for today, and the package's archive (`data/market`, CC0) for a day gone by, back to
+/// 2 March 2024. Show its credit (`market.credit`) beside its figures.
 ///
 ///     let rates = RatesClient(baseURL: URL(string: "https://your-server/api")!, key: "…")
 ///     let alone = RatesClient(pairs: ["USD/UYU", "EUR/UYU"])
@@ -15,7 +19,8 @@ import Foundation
 /// A key in a phone app can be read out of it: it says which app is asking, it does not protect the server.
 public struct RatesClient: Sendable {
     enum Mode: Sendable {
-        case server(URL, key: String?)
+        /// The server, and the market read beside it (a `Direct` used for the market only).
+        case server(URL, key: String?, market: Direct)
         case direct(Direct)
     }
 
@@ -24,7 +29,7 @@ public struct RatesClient: Sendable {
 
     /// On a server: its API's address (`…/api` included) and, when it asks for one, this app's key.
     public init(baseURL: URL, key: String? = nil, session: URLSession = .shared) {
-        mode = .server(baseURL, key: key)
+        mode = .server(baseURL, key: key, market: Direct(pairs: [], currencies: [], session: session))
         self.session = session
     }
 
@@ -36,8 +41,16 @@ public struct RatesClient: Sendable {
 
     /// The server's address, or nil without one.
     public var baseURL: URL? {
-        if case .server(let url, _) = mode { return url }
+        if case .server(let url, _, _) = mode { return url }
         return nil
+    }
+
+    /// Where the market is read: the client itself in both modes.
+    var marketReader: Direct {
+        switch mode {
+        case .server(_, _, let market): return market
+        case .direct(let d): return d
+        }
     }
 
     /// The bank's reading on `date` (YYYY-MM-DD, the last on or before it; today by default).
@@ -46,17 +59,26 @@ public struct RatesClient: Sendable {
         return try await call("official", ["date": date])
     }
 
-    /// The market's table on `date` (without a server, only today's).
+    /// The market's table on `date` (the last on or before it; today by default), back to 2 March 2024. Read by the
+    /// client itself, with a server too: never asked of the server. Show `credit` beside its figures.
     public func market(date: String? = nil) async throws -> Market {
-        if case .direct(let d) = mode { return try await d.market(date: date) }
-        return try await call("market", ["date": date])
+        try await marketReader.market(date: date)
     }
 
-    /// The pairs, each with both rates, on `date`.
+    /// The pairs, each with both rates, on `date`. With a server, the server's pairs and the bank's rates, and the
+    /// market's read by the client itself (nil for every pair when it cannot be read).
     public func pairs(date: String? = nil) async throws -> [PairRate] {
         if case .direct(let d) = mode { return try await d.pairs(date: date) }
-        let answer: PairsAnswer = try await call("pairs", ["date": date])
-        return answer.pairs
+        async let kept: PairsAnswer = call("pairs", ["date": date])
+        async let table = try? market(date: date)
+        let (answer, m) = try await (kept, table)
+        return answer.pairs.map { p in
+            let rate = m.flatMap { Direct.marketCross($0.perUsd, p.base, p.quote) }
+            return PairRate(
+                pair: p.pair, base: p.base, quote: p.quote, favourite: p.favourite, official: p.official,
+                market: rate.flatMap { r in m.map { MarketRate(day: $0.day, rate: r) } }
+            )
+        }
     }
 
     /// The currencies, named in `lang`.
@@ -66,24 +88,28 @@ public struct RatesClient: Sendable {
         return answer.currencies
     }
 
-    /// One pair (`USD/UYU`), day by day, from one source. At most ten years per call.
+    /// One pair (`USD/UYU`), day by day, from one source. At most ten years per call. The market's is read by the client
+    /// itself, with a server too; the bank's is the server's when there is one.
     public func history(_ pair: String, from: String? = nil, to: String? = nil, source: Source = .official) async throws -> [HistoryDay] {
+        if source == .market { return try await marketReader.history(pair, from: from, to: to, source: .market) }
         if case .direct(let d) = mode { return try await d.history(pair, from: from, to: to, source: source) }
         let path = "pairs/\(pair.uppercased().replacingOccurrences(of: "/", with: "-"))/history"
-        let answer: HistoryAnswer = try await call(path, ["from": from, "to": to, "source": source.rawValue])
+        let answer: HistoryAnswer = try await call(path, ["from": from, "to": to])
         return answer.days
     }
 
-    /// An amount in another currency.
+    /// An amount in another currency. At the market's rate (the default), read by the client itself, with a server too;
+    /// at the bank's, the server's when there is one.
     public func convert(_ amount: Double, from: String, to: String, date: String? = nil, source: Source = .market, side: Side? = nil) async throws -> Conversion {
+        if source == .market { return try await marketReader.convert(amount, from: from, to: to, date: date, source: .market, side: side ?? .sell) }
         if case .direct(let d) = mode { return try await d.convert(amount, from: from, to: to, date: date, source: source, side: side ?? .sell) }
         return try await call("convert", [
-            "amount": String(amount), "from": from, "to": to, "date": date, "source": source.rawValue, "side": side?.rawValue,
+            "amount": String(amount), "from": from, "to": to, "date": date, "source": Source.official.rawValue, "side": side?.rawValue,
         ])
     }
 
     func call<T: Decodable>(_ path: String, _ query: [String: String?]) async throws -> T {
-        guard case .server(let baseURL, let key) = mode else { throw RatesError(status: 0, message: "no server") }
+        guard case .server(let baseURL, let key, _) = mode else { throw RatesError(status: 0, message: "no server") }
         var parts = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         let items = query.compactMap { key, value in value.map { URLQueryItem(name: key, value: $0) } }.sorted { $0.name < $1.name }
         parts.queryItems = items.isEmpty ? nil : items

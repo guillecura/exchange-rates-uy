@@ -14,11 +14,15 @@ import kotlinx.serialization.json.Json
  * (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest release's for a day
  * this version's lacks. Blocking: [RatesClient] runs it on IO. [clock] is what the archive's months are kept by (a
  * test's; the system's otherwise).
+ *
+ * The market is always read here, with a server or without one ([market], [history], [convert] with
+ * [Source.MARKET]): ExchangeRate-API's terms let no server hand its figures on, so whoever shows them reads them, with
+ * its credit beside them.
  */
 internal class Direct(
     pairs: List<String>,
     currencies: List<String>,
-    private val timeoutMillis: Int,
+    val timeoutMillis: Int,
     private val bcuUrl: String = BCU_URL,
     private val marketUrl: String = MARKET_URL,
     private val archiveUrls: (String) -> List<String> = ::archiveUrlsOf,
@@ -57,12 +61,12 @@ internal class Direct(
         )
 
         /**
-         * The newest release's copy (`@1` on npm, the repository's `main`), which grows every month: read only for a day
+         * The newest release's copy (`@2` on npm, the repository's `main`), which grows every month: read only for a day
          * [archiveUrlsOf] cannot give (its month lacks the day, or there is no such month: an app built before it).
          * Nothing here is kept for good, and each day of it is still taken only whole and plausible ([plausible]).
          */
         fun floatingArchiveUrlsOf(month: String) = listOf(
-            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/$month.json",
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/$month.json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/$month.json",
         )
 

@@ -17,7 +17,7 @@ data class Official(
     val source: String,
 )
 
-/** The market's credit, which its licence asks to show beside its figures. */
+/** The market's credit, which its terms ask to show beside its figures (`market.credit`). */
 @Serializable
 data class Credit(val label: String, val href: String)
 
@@ -45,7 +45,10 @@ data class OfficialRate(val day: String, val buy: Double, val sell: Double)
 @Serializable
 data class MarketRate(val day: String, val rate: Double)
 
-/** One of the server's pairs with both rates. */
+/**
+ * One pair with both rates: the bank's (the server's, or the BCU's without one) and the market's, read by the client
+ * itself in both modes (a server's pairs carry no market).
+ */
 @Serializable
 data class PairRate(
     val pair: String,

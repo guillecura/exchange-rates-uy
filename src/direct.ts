@@ -3,11 +3,11 @@
  * ExchangeRate-API), with the same arithmetic the server uses (`officialCross`, `marketCross`). For an app that has no
  * exchange-rates-uy server of its own.
  *
- * The market's past days come from the package's own archive (`pastMarketTable`, back to 2 March 2024), a month per
- * request and kept in memory: this version's copy first, and the newest release's for a day this version's lacks
- * (`floating`), since nothing here is kept for good; the days after the newest release's last day need a server. What
- * it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies are the ones it
- * is given, not a panel's.
+ * The market is always read here, with a server or without one (`marketReader`): ExchangeRate-API's terms let no
+ * server hand its figures on, so whoever shows them reads them. Its past days come from the package's own archive
+ * (`pastMarketTable`, back to 2 March 2024), a month per request and kept in memory: this version's copy first, and the
+ * newest release's for a day this version's lacks (`floating`). What it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies
+ * are the ones it is given, not a panel's.
  */
 import { BCU_CURRENCIES, BCU_PAGE, BCU_QUOTE, bcuBetween, bcuCode, bcuOn, type BcuReading } from "./rates/bcu.ts";
 import { marketCross, officialCross } from "./rates/convert.ts";
@@ -54,42 +54,13 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
     throw new RatesError(502, "the BCU published nothing in the week before that day");
   }
 
-  /** ExchangeRate-API's table, read once every ten minutes at most. */
-  let live: { at: number; table: Promise<MarketTable | null> } | null = null;
-  const liveTable = () => {
-    if (!live || Date.now() - live.at > 600_000) live = { at: Date.now(), table: marketTable().catch(() => null) };
-    return live.table;
-  };
-
-  /** Today's table from ExchangeRate-API; a day before it, that day's from the archive (or the last before it). */
-  async function table(date: string | undefined): Promise<MarketTable> {
-    if (date && date < today()) {
-      if (date < PAST_MARKET_FROM) throw new RatesError(404, `the market's past begins on ${PAST_MARKET_FROM}`);
-      // ExchangeRate-API's own day wins, as on a server; before it, the archive.
-      const t = await liveTable();
-      if (t && date >= t.day) return t;
-      // This version's archive first; a day it lacks from the newest release's, each day only whole and plausible.
-      const past = await pastMarketTable(date, fetch, { floating: true }).catch(() => null);
-      if (past) return past;
-      throw new RatesError(404, `no market table for ${date}`);
-    }
-    const t = await liveTable();
-    if (!t) throw new RatesError(502, "ExchangeRate-API answered no table");
-    return t;
-  }
-
   const official = async (date?: string): Promise<Official> => {
     const asked = checked(date) ?? today();
     const r = await reading(asked);
     return { date: asked, day: r.day, perLocal: { ...r.perLocal }, published: { ...r.published }, quote: BCU_QUOTE, source: BCU_PAGE };
   };
 
-  const market = async (date?: string): Promise<Market> => {
-    const asked = checked(date) ?? today();
-    const t = await table(asked === today() ? undefined : asked);
-    const source = t.source ?? "live";
-    return { date: asked, day: t.day, perUsd: { ...t.perUsd }, base: "USD", source, credit: { ...marketCredit(source) } };
-  };
+  const { market, marketHistory } = marketReader();
 
   return {
     official,
@@ -120,17 +91,7 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
       const to = checked(opts.to) ?? today();
       const from = checked(opts.from) ?? shift(to, -30);
       if (from > to) throw new RangeError("from comes before to");
-      if ((opts.source ?? "official") === "market") {
-        // A month of the archive per request, kept; ten years at most, as a server answers.
-        if (Date.parse(to) - Date.parse(from) > 3_660 * 86_400_000) throw new RatesError(400, "ten years of the market at most at once");
-        const out = new Map<string, HistoryDay>();
-        for (let d = from < PAST_MARKET_FROM ? PAST_MARKET_FROM : from; d <= to; d = shift(d, 1)) {
-          const t = await table(d === today() ? undefined : d).catch(() => null);
-          const rate = t ? marketCross(t.perUsd, base, quote) : null;
-          if (t && rate !== null && !out.has(t.day)) out.set(t.day, { day: t.day, buy: rate, sell: rate, source: t.source ?? "live" });
-        }
-        return [...out.values()].sort((x, y) => x.day.localeCompare(y.day));
-      }
+      if ((opts.source ?? "official") === "market") return marketHistory(base, quote, from, to);
       const wanted = specs([base, quote]);
       const byDay = new Map<string, BcuReading>();
       // One currency and one year at a time: the bank refuses wider ranges.
@@ -170,6 +131,64 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
     async status() {
       const [o, m] = await Promise.all([official().catch(() => null), market().catch(() => null)]);
       return { freshest: { official: o?.day ?? null, market: m?.day ?? null } };
+    },
+  };
+}
+
+/** The market as both clients read it: ExchangeRate-API's table of today, the archive's of a day gone by. */
+export interface MarketReader {
+  /** The market's table on `date` (the last on or before it; today by default), back to 2 March 2024. */
+  market(date?: string): Promise<Market>;
+  /** One pair's market rate per day, from the archive (and today's table), ten years at most. */
+  marketHistory(base: string, quote: string, from: string, to: string): Promise<HistoryDay[]>;
+}
+
+/**
+ * Reads the market itself: ExchangeRate-API's table at most once every ten minutes, a month of the archive per request.
+ * `fetcher` is the client's own (`ServerOptions.fetch`), the global one otherwise.
+ */
+export function marketReader(fetcher: typeof fetch = (...a) => fetch(...a)): MarketReader {
+  let live: { at: number; table: Promise<MarketTable | null> } | null = null;
+  const liveTable = () => {
+    if (!live || Date.now() - live.at > 600_000) live = { at: Date.now(), table: marketTable(fetcher).catch(() => null) };
+    return live.table;
+  };
+
+  /** Today's table from ExchangeRate-API; a day before it, that day's from the archive (or the last before it). */
+  async function table(date: string | undefined): Promise<MarketTable> {
+    if (date && date < today()) {
+      if (date < PAST_MARKET_FROM) throw new RatesError(404, `the market's past begins on ${PAST_MARKET_FROM}`);
+      // ExchangeRate-API's own day wins; before it, the archive.
+      const t = await liveTable();
+      if (t && date >= t.day) return t;
+      // This version's archive first; a day it lacks from the newest release's, each day only whole and plausible.
+      const past = await pastMarketTable(date, fetcher, { floating: true }).catch(() => null);
+      if (past) return past;
+      throw new RatesError(404, `no market table for ${date}`);
+    }
+    const t = await liveTable();
+    if (!t) throw new RatesError(502, "ExchangeRate-API answered no table");
+    return t;
+  }
+
+  return {
+    async market(date) {
+      const asked = checked(date) ?? today();
+      const t = await table(asked === today() ? undefined : asked);
+      const source = t.source ?? "live";
+      return { date: asked, day: t.day, perUsd: { ...t.perUsd }, base: "USD", source, credit: { ...marketCredit(source) } };
+    },
+
+    async marketHistory(base, quote, from, to) {
+      // A month of the archive per request, kept; ten years at most, as the bank's history.
+      if (Date.parse(to) - Date.parse(from) > 3_660 * 86_400_000) throw new RatesError(400, "ten years of the market at most at once");
+      const out = new Map<string, HistoryDay>();
+      for (let d = from < PAST_MARKET_FROM ? PAST_MARKET_FROM : from; d <= to; d = shift(d, 1)) {
+        const t = await table(d === today() ? undefined : d).catch(() => null);
+        const rate = t ? marketCross(t.perUsd, base, quote) : null;
+        if (t && rate !== null && !out.has(t.day)) out.set(t.day, { day: t.day, buy: rate, sell: rate, source: t.source ?? "live" });
+      }
+      return [...out.values()].sort((x, y) => x.day.localeCompare(y.day));
     },
   };
 }

@@ -1,12 +1,15 @@
 import { BCU_PAGE } from "../rates/bcu.ts";
 import { MARKET_CREDIT } from "../rates/market.ts";
+import { MARKET_ELSEWHERE } from "./api.ts";
 
 /**
  * The two pages a server answers besides the API, with no build step and no
  * framework: HTML with a little script that reads the API it sits next to.
  *
  *   /        the public page: the kept pairs with both rates, a converter for any
- *            two currencies, the credits the sources ask for, and the API.
+ *            two currencies, the credits the sources ask for, and the API. The
+ *            bank's rates come from the API; the market's the browser reads from
+ *            ExchangeRate-API itself, since no server may hand them on (2.0).
  *   /admin   the panel: add and retire currencies and pairs, order and star the
  *            pairs, read now, load the bank's history. It asks the admin API
  *            first with nothing: where `authorize` lets the request in (a session
@@ -114,15 +117,18 @@ export function publicPage(lang: Lang, o: PageOptions, base: string): string {
 <p class="muted small" style="margin-top:16px"><a href="${BCU_PAGE}">${t.sourceOfficial}</a> · <a href="${MARKET_CREDIT.href}">${MARKET_CREDIT.label}</a></p>
 <h2>${t.api}</h2>
 <dl>
-<dt><code><a href="${base}/pairs">${base}/pairs</a></code></dt><dd>${lang === "es" ? "Los pares con la cotización oficial (compra y venta) y la de mercado. <code>?date=AAAA-MM-DD</code> para otro día." : "The pairs with the official rate (buy and sell) and the market's. <code>?date=YYYY-MM-DD</code> for another day."}</dd>
-<dt><code><a href="${base}/pairs/USD-UYU/history">${base}/pairs/USD-UYU/history</a></code></dt><dd>${lang === "es" ? "Un par día por día; <code>?from=&amp;to=&amp;source=official|market</code>." : "One pair day by day; <code>?from=&amp;to=&amp;source=official|market</code>."}</dd>
-<dt><code><a href="${base}/convert?amount=100&amp;from=USD&amp;to=UYU&amp;source=official">${base}/convert?amount=100&amp;from=USD&amp;to=UYU</a></code></dt><dd>${lang === "es" ? "Un monto en otra moneda; <code>source=official|market</code>, <code>side=buy|sell|mid</code>." : "An amount in another currency; <code>source=official|market</code>, <code>side=buy|sell|mid</code>."}</dd>
-<dt><code><a href="${base}/official">${base}/official</a></code> · <code><a href="${base}/market">${base}/market</a></code></dt><dd>${lang === "es" ? "Lo que dijo cada fuente: el BCU en pesos por moneda, el mercado en monedas por dólar." : "What each source said: the BCU in pesos per currency, the market in currencies per dollar."}</dd>
+<dt><code><a href="${base}/pairs">${base}/pairs</a></code></dt><dd>${lang === "es" ? "Los pares con la cotización oficial (compra y venta). <code>?date=AAAA-MM-DD</code> para otro día." : "The pairs with the official rate (buy and sell). <code>?date=YYYY-MM-DD</code> for another day."}</dd>
+<dt><code><a href="${base}/pairs/USD-UYU/history">${base}/pairs/USD-UYU/history</a></code></dt><dd>${lang === "es" ? "Un par día por día; <code>?from=&amp;to=</code>." : "One pair day by day; <code>?from=&amp;to=</code>."}</dd>
+<dt><code><a href="${base}/convert?amount=100&amp;from=USD&amp;to=UYU">${base}/convert?amount=100&amp;from=USD&amp;to=UYU</a></code></dt><dd>${lang === "es" ? "Un monto en otra moneda; <code>side=buy|sell|mid</code>." : "An amount in another currency; <code>side=buy|sell|mid</code>."}</dd>
+<dt><code><a href="${base}/official">${base}/official</a></code></dt><dd>${lang === "es" ? "Lo que dijo el BCU, en pesos por moneda. El mercado no está en esta API: cada cliente lo lee de ExchangeRate-API." : "What the BCU said, in pesos per currency. The market is not in this API: each client reads it from ExchangeRate-API."}</dd>
 <dt><code><a href="${base}/currencies">${base}/currencies</a></code> · <code><a href="${base}/status">${base}/status</a></code></dt><dd>${lang === "es" ? "Las monedas, y las últimas lecturas." : "The currencies, and the last readings."}</dd>
 </dl>
 ${o.footer ?? ""}`;
   const script = `
-var B=${JSON.stringify(base)},LANG=${JSON.stringify(lang)},T=${JSON.stringify(t)},src='official',O=null,M=null,C=[];
+var B=${JSON.stringify(base)},LANG=${JSON.stringify(lang)},T=${JSON.stringify(t)},ER=${JSON.stringify(MARKET_ELSEWHERE.today)},src='official',O=null,M=null,C=[];
+function erTable(j){if(!j||j.result!=='success'||!j.rates)return null;var r={};for(var k in j.rates)r[k]=j.rates[k];r.USD=1;
+ return{perUsd:r,day:new Date(Number(j.time_last_update_unix)*1000).toLocaleDateString('en-CA',{timeZone:'America/Montevideo'})}}
+function mk(p){if(!M)return null;var f=M.perUsd[p.base],t=M.perUsd[p.quote];return f>0&&t>0?{rate:t/f,day:M.day}:null}
 function cross(b,q){if(src==='market'){if(!M)return null;var f=M.perUsd[b],t=M.perUsd[q];return f>0&&t>0?{rate:t/f,day:M.day}:null}
  if(!O)return null;var d=O.published[b+'/'+q];if(d)return{rate:d.sell,day:O.day};var a=O.perLocal[b],c=O.perLocal[q];if(!a||!c)return null;return{rate:a.sell/c.buy,day:O.day}}
 function fill(){var f=document.getElementById('from'),t=document.getElementById('to');var list=src==='market'&&M?Object.keys(M.perUsd).sort():C.map(function(c){return c.iso});
@@ -132,11 +138,11 @@ function calc(){var a=Number(document.getElementById('amount').value),b=document
  if(!r){out.textContent='—';line.textContent=T.noRate;return}
  var places=(C.find(function(c){return c.iso===q})||{places:2}).places;out.textContent=new Intl.NumberFormat(LANG,{style:'currency',currency:q,currencyDisplay:'code',maximumFractionDigits:places}).format(a*r.rate);
  line.textContent=T.rateLine.replace('{from}',b).replace('{rate}',fmtRate(r.rate,LANG)).replace('{to}',q)+(r.day?' · '+fmtDay(r.day,LANG):'')}
-function card(p){var o=p.official?'<div class="fig"><span>'+T.official+' · '+T.buy+'</span><b>'+fmtRate(p.official.buy,LANG)+'</b></div><div class="fig"><span>'+T.sell+'</span><b>'+fmtRate(p.official.sell,LANG)+'</b></div>':'';
+function card(p){p.market=mk(p);var o=p.official?'<div class="fig"><span>'+T.official+' · '+T.buy+'</span><b>'+fmtRate(p.official.buy,LANG)+'</b></div><div class="fig"><span>'+T.sell+'</span><b>'+fmtRate(p.official.sell,LANG)+'</b></div>':'';
  var m=p.market?'<div class="fig"><span>'+T.market+'</span><b>'+fmtRate(p.market.rate,LANG)+'</b></div>':'';var day=(p.official||p.market||{}).day;
  return'<div class="card pair"><h3>'+(p.favourite?'<span class="star">★</span> ':'')+esc(p.pair)+'</h3><div class="figs">'+o+m+'</div>'+(day?'<p class="muted small" style="margin-top:8px">'+fmtDay(day,LANG)+'</p>':'')+'</div>'}
-Promise.all([B+'/pairs',B+'/currencies?lang='+LANG,B+'/official',B+'/market'].map(function(u){return fetch(u).then(function(r){return r.ok?r.json():null}).catch(function(){return null})})).then(function(a){
- var ps=a[0]&&a[0].pairs||[];C=a[1]&&a[1].currencies||[];O=a[2];M=a[3];
+Promise.all([B+'/pairs',B+'/currencies?lang='+LANG,B+'/official',ER].map(function(u){return fetch(u).then(function(r){return r.ok?r.json():null}).catch(function(){return null})})).then(function(a){
+ var ps=a[0]&&a[0].pairs||[];C=a[1]&&a[1].currencies||[];O=a[2];M=erTable(a[3]);
  document.getElementById('pairs').innerHTML=ps.length?ps.sort(function(x,y){return y.favourite-x.favourite}).map(card).join(''):'<p class="muted">'+T.none+'</p>';fill()});
 document.querySelectorAll('[data-src]').forEach(function(b){b.onclick=function(){src=b.dataset.src;document.querySelectorAll('[data-src]').forEach(function(x){x.setAttribute('aria-pressed',x===b)});fill()}});
 ['amount','from','to'].forEach(function(id){document.getElementById(id).addEventListener('input',calc)});
@@ -152,7 +158,7 @@ export function adminPage(lang: Lang, o: PageOptions, base: string): string {
 <div id="app" hidden>
   <div class="row" style="margin-top:12px"><button id="read" class="primary" type="button">${t.read}</button><span id="msg" class="muted small" aria-live="polite"></span></div>
   <h2>${t.pairsAdmin}</h2>
-  <div class="card scroll"><table><thead><tr><th>${t.pairsAdmin}</th><th>${t.official}</th><th>${t.market}</th><th>${t.active}</th><th>${t.favourite}</th><th></th></tr></thead><tbody id="pairs"></tbody></table></div>
+  <div class="card scroll"><table><thead><tr><th>${t.pairsAdmin}</th><th>${t.official}</th><th>${t.active}</th><th>${t.favourite}</th><th></th></tr></thead><tbody id="pairs"></tbody></table></div>
   <div class="card" style="margin-top:12px"><div class="row"><div><label for="pbase">${t.from}</label><select id="pbase"></select></div><div><label for="pquote">${t.to}</label><select id="pquote"></select></div><div style="flex:0 0 auto"><button id="addpair" type="button">${t.addPair}</button></div></div></div>
   <h2>${t.currencies}</h2>
   <div class="card scroll"><table><thead><tr><th>ISO</th><th></th><th>${t.symbol}</th><th>${t.active}</th></tr></thead><tbody id="currencies"></tbody></table></div>
@@ -169,7 +175,7 @@ function act(body){return api('POST',body).then(function(){say(T.saved);return l
 function load(){return api('GET').then(function(d){D=d;draw()}).catch(function(e){if(e.message==='401'){var had=!!token;sessionStorage.removeItem(KEY);token='';show(false,had?T.wrongToken:'')}else say(e.message,true)})}
 function show(ok,err){document.getElementById('login').hidden=ok;document.getElementById('app').hidden=!ok;document.getElementById('loginerr').textContent=err||''}
 function draw(){show(true);var n=D.pairs.length;
- document.getElementById('pairs').innerHTML=D.pairs.map(function(p,i){return'<tr><td><b>'+esc(p.pair)+'</b></td><td>'+(p.official?fmtRate(p.official.buy,LANG)+' / '+fmtRate(p.official.sell,LANG):'—')+'</td><td>'+(p.market?fmtRate(p.market.rate,LANG):'—')+'</td>'+
+ document.getElementById('pairs').innerHTML=D.pairs.map(function(p,i){return'<tr><td><b>'+esc(p.pair)+'</b></td><td>'+(p.official?fmtRate(p.official.buy,LANG)+' / '+fmtRate(p.official.sell,LANG):'—')+'</td>'+
  '<td><input type="checkbox" data-pair="'+esc(p.pair)+'" data-f="active" '+(p.active?'checked':'')+' style="width:auto"></td><td><input type="checkbox" data-pair="'+esc(p.pair)+'" data-f="favourite" '+(p.favourite?'checked':'')+' style="width:auto"></td>'+
  '<td class="row" style="flex-wrap:nowrap"><button data-up="'+i+'" '+(i===0?'disabled':'')+' aria-label="'+T.up+'">↑</button><button data-down="'+i+'" '+(i===n-1?'disabled':'')+' aria-label="'+T.down+'">↓</button><button data-rev="'+esc(p.pair)+'">'+T.reverse+'</button></td></tr>'}).join('');
  document.getElementById('currencies').innerHTML=D.currencies.map(function(c){return'<tr><td><b>'+c.iso+'</b>'+(c.official?' <span class="muted small">'+T.quotedByBcu+'</span>':'')+'</td><td>'+esc(c.name)+'</td><td><input data-sym="'+c.iso+'" value="'+esc(c.ownSymbol||'')+'" placeholder="'+esc(c.symbol)+'" maxlength="4" style="max-width:90px"></td><td><input type="checkbox" data-cur="'+c.iso+'" '+(c.active?'checked':'')+' style="width:auto"></td></tr>'}).join('');

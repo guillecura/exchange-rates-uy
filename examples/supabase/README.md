@@ -14,4 +14,4 @@ $$);
 ```
 
 The API is `https://<project>.supabase.co/functions/v1/rates/api/pairs` and the rest. The tables are in your
-database (`rates_official`, `rates_market`, `rates_pair`…), so your own SQL can join them.
+database (`rates_official`, `rates_pair`…), so your own SQL can join them.

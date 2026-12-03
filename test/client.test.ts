@@ -6,14 +6,28 @@ import { createExchangeRates } from "../src/server.ts";
 import { openSqlite } from "../src/sqlite.ts";
 import { bcuAnswer, dato, fakeFetch, marketAnswer, pastAnswer } from "./fixtures.ts";
 
+/**
+ * A client's own `fetch` for a server at `http://rates.x/api`: what goes to that server is answered by it, anything else
+ * (ExchangeRate-API, the archive) by the global one (`fakeFetch`'s). Every URL asked is in `asked`.
+ */
+function serverFetch(server: { fetch(r: Request): Promise<Response> }) {
+  const asked: string[] = [];
+  const stub = ((req: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(req instanceof Request ? req.url : req);
+    asked.push(url);
+    return url.startsWith("http://rates.x/") ? server.fetch(new Request(req, init)) : globalThis.fetch(req, init);
+  }) as typeof fetch;
+  return { asked, stub, toServer: () => asked.filter((u) => u.startsWith("http://rates.x/")) };
+}
+
 test("the client reads a server as an app does: with its key, typed, the server's errors as RatesError", async () => {
   const sql = await openSqlite(":memory:");
   const server = createExchangeRates({ sql, access: { keys: ["app-key"] } });
   const restore = fakeFetch(() => bcuAnswer([dato(2225, "2026-11-24", 39.5, 41.9)]), () => marketAnswer({ UYU: 40.5, EUR: 0.86 }));
   try {
     await server.read();
-    const through = ((req: RequestInfo | URL, init?: RequestInit) => server.fetch(new Request(req, init))) as typeof fetch;
-    const rates = createRatesClient({ baseUrl: "http://rates.x/api/", key: "app-key", fetch: through });
+    const { stub } = serverFetch(server);
+    const rates = createRatesClient({ baseUrl: "http://rates.x/api/", key: "app-key", fetch: stub });
     assert.deepEqual((await rates.official("2026-11-25")).perLocal.USD, { buy: 39.5, sell: 41.9 });
     const market = await rates.market("2026-11-25");
     assert.equal(market.perUsd.EUR, 0.86);
@@ -22,9 +36,103 @@ test("the client reads a server as an app does: with its key, typed, the server'
     assert.equal((await rates.convert({ amount: 2, from: "USD", to: "UYU", source: "official", date: "2026-11-25" })).result, 83.8);
     assert.ok((await rates.pairs()).some((p) => p.pair === "USD/UYU"));
 
-    const keyless = createRatesClient({ baseUrl: "http://rates.x/api", fetch: through });
+    const keyless = createRatesClient({ baseUrl: "http://rates.x/api", fetch: stub });
     await assert.rejects(keyless.official(), (e) => e instanceof RatesError && e.status === 403);
     assert.throws(() => rates.official("25/11/2026"), RangeError);
+  } finally {
+    restore();
+    sql.close();
+  }
+});
+
+test("with a server, the client reads the market itself, through its own fetch, and never asks the server for it", async () => {
+  const sql = await openSqlite(":memory:");
+  const server = createExchangeRates({ sql });
+  const restore = fakeFetch(
+    () => bcuAnswer([dato(2225, "2026-11-24", 39.5, 41.9), dato(1111, "2026-11-24", 44, 47, 1.16)]),
+    () => marketAnswer({ UYU: 40.5, EUR: 0.86, JPY: 155 }),
+    (day) => (day >= "2026-11-20" ? pastAnswer(day, { UYU: 40, EUR: 0.9 }) : null),
+  );
+  try {
+    await server.read();
+    const { asked, stub, toServer } = serverFetch(server);
+    const rates = createRatesClient({ baseUrl: "http://rates.x/api", fetch: stub });
+
+    // The pairs: the bank's from the server, the market's read beside it.
+    const pairs = await rates.pairs();
+    assert.deepEqual(toServer().map((u) => new URL(u).pathname), ["/api/pairs"]);
+    assert.ok(asked.some((u) => u.includes("open.er-api.com")), "ExchangeRate-API read through the client's own fetch");
+    const usd = pairs.find((p) => p.pair === "USD/UYU")!;
+    assert.deepEqual(usd.official, { day: "2026-11-24", buy: 39.5, sell: 41.9 });
+    assert.deepEqual(usd.market, { day: "2026-11-23", rate: 40.5 });
+
+    // The market, its convert (the default source) and its history: nothing asked of the server.
+    asked.length = 0;
+    const today = await rates.market();
+    assert.deepEqual([today.day, today.source, today.perUsd.JPY], ["2026-11-23", "live", 155]);
+    assert.equal(today.credit.label, "Rates By Exchange Rate API");
+    const past = await rates.market("2026-11-21");
+    assert.deepEqual([past.day, past.source, past.credit.label], ["2026-11-21", "past", "exchange-rates-uy"]);
+    const yen = await rates.convert({ amount: 1, from: "EUR", to: "JPY" });
+    assert.deepEqual([yen.source, yen.rate], ["market", 155 / 0.86]);
+    const days = await rates.history("USD/UYU", { source: "market", from: "2026-11-19", to: "2026-11-23" });
+    assert.deepEqual(days.map((d) => [d.day, d.buy, d.source]), [
+      ["2026-11-20", 40, "past"], ["2026-11-21", 40, "past"], ["2026-11-22", 40, "past"], ["2026-11-23", 40.5, "live"],
+    ]);
+    assert.deepEqual(toServer(), [], "the server is never asked for the market");
+    assert.ok(asked.some((u) => /\/data\/market\/2026-11\.json$/.test(u)), "the archive read through the client's own fetch");
+
+    // The bank's convert goes to the server, asking for the bank's.
+    const bank = await rates.convert({ amount: 100, from: "USD", to: "UYU", source: "official", date: "2026-11-25" });
+    assert.equal(bank.result, 4190);
+    assert.equal(new URL(toServer().at(-1)!).searchParams.get("source"), "official");
+
+    // The status: the bank's newest day from the server, the market's from the client's own read.
+    asked.length = 0;
+    const status = await rates.status();
+    assert.deepEqual(status.freshest, { official: "2026-11-24", market: "2026-11-23" });
+    assert.deepEqual(toServer().map((u) => new URL(u).pathname), ["/api/status"]);
+  } finally {
+    restore();
+    sql.close();
+  }
+});
+
+test("with a server, a client's own fetch covers the market's reads too: the global one is never used", async () => {
+  const sql = await openSqlite(":memory:");
+  const server = createExchangeRates({ sql });
+  const restore = fakeFetch(() => bcuAnswer([dato(2225, "2026-11-24", 39.5, 41.9)]), () => marketAnswer({ UYU: 40.5 }));
+  try {
+    await server.read();
+    // Whatever reaches the global fetch from here on is a failure.
+    const global = globalThis.fetch;
+    const leaked: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      leaked.push(String(input instanceof Request ? input.url : input));
+      return new Response("", { status: 599 });
+    }) as typeof fetch;
+    const asked: string[] = [];
+    const own = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      asked.push(url);
+      if (url.startsWith("http://rates.x/")) return server.fetch(new Request(input, init));
+      if (url.includes("open.er-api.com")) return Response.json(marketAnswer({ UYU: 41, EUR: 0.9 }));
+      const month = /\/data\/market\/(\d{4}-\d{2})\.json$/.exec(url)?.[1];
+      if (month === "2026-11") return Response.json({ base: "USD", month, days: { "2026-11-20": { USD: 1, UYU: 40.2, EUR: 0.9 } } });
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const rates = createRatesClient({ baseUrl: "http://rates.x/api", fetch: own });
+      assert.equal((await rates.market()).perUsd.UYU, 41);
+      assert.equal((await rates.market("2026-11-20")).perUsd.UYU, 40.2);
+      assert.equal((await rates.convert({ amount: 1, from: "USD", to: "EUR" })).rate, 0.9 / 1);
+      assert.equal((await rates.pairs()).find((p) => p.pair === "USD/UYU")?.market?.rate, 41);
+    } finally {
+      globalThis.fetch = global;
+    }
+    assert.deepEqual(leaked, [], "nothing through the global fetch");
+    assert.ok(asked.some((u) => u.includes("open.er-api.com")));
+    assert.ok(asked.some((u) => u.includes("/data/market/2026-11.json")));
   } finally {
     restore();
     sql.close();

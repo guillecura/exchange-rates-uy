@@ -1,11 +1,14 @@
 /**
  * The client: what an app uses to read exchange rates, the same calls in two ways.
  *
- *   With a server (`baseUrl`): it asks an exchange-rates-uy server, which keeps the history and the pairs (yours, or
- *   one whose key you were given).
+ *   With a server (`baseUrl`): it asks an exchange-rates-uy server for the bank's rates, its history and the pairs
+ *   (yours, or one whose key you were given), and reads the market itself (below).
  *   Without one: it reads the sources itself, the BCU and the market, with the same arithmetic the server uses
- *   (`direct.ts`), and the market's past days from the package's archive (`data/market`), and in a browser the BCU
- *   refuses other pages (no CORS), so there the direct way works on a server (Node, Deno, Workers) only.
+ *   (`direct.ts`), and in a browser the BCU refuses other pages (no CORS), so there the direct way works on a server
+ *   (Node, Deno, Workers) only.
+ *
+ *   The market is read by the client either way: ExchangeRate-API's table of today (its terms let no server hand it
+ *   on) and the package's archive (`data/market`, CC0) for a day gone by. Show its credit beside its figures.
  *
  *   import { createRatesClient } from "exchange-rates-uy/client";
  *   const rates = createRatesClient({ baseUrl: "https://your-server/api", key: Deno.env.get("RATES_API_KEY") });
@@ -15,7 +18,9 @@
  *
  * Deno can take it straight from the repository: `https://raw.githubusercontent.com/guillecura/exchange-rates-uy/<tag>/src/client.ts`.
  */
-import { createDirectClient, type DirectOptions } from "./direct.ts";
+import { createDirectClient, marketReader, type DirectOptions } from "./direct.ts";
+import { marketCross } from "./rates/convert.ts";
+import { montevideoNow, stamp } from "./rates/time.ts";
 
 export interface Spread {
   buy: number;
@@ -100,9 +105,9 @@ export type RatesClientOptions = ServerOptions | DirectOptions;
 export interface RatesClient {
   /** The bank's reading on `date` (the last on or before it; today by default). */
   official(date?: string): Promise<Official>;
-  /** The market's table on `date`, back to 2 March 2024 (before then, a server's own if it kept one). */
+  /** The market's table on `date`, back to 2 March 2024, read by the client itself (with a server too). */
   market(date?: string): Promise<Market>;
-  /** The pairs, each with both rates, on `date`. */
+  /** The pairs, each with both rates, on `date` (the market's read by the client itself). */
   pairs(date?: string): Promise<PairRate[]>;
   /** The currencies, named in `lang`. */
   currencies(lang?: string): Promise<Currency[]>;
@@ -146,18 +151,49 @@ function serverClient(o: ServerOptions): RatesClient {
     return d;
   };
   const pairPath = (pair: string) => pair.toUpperCase().replace("/", "-");
+  // The market is the client's own read, never the server's (ExchangeRate-API's terms).
+  const { market, marketHistory } = marketReader(o.fetch);
 
   return {
     official: (date) => call<Official>("/official", { date: day(date) }),
-    market: (date) => call<Market>("/market", { date: day(date) }),
-    pairs: (date) => call<{ date: string; pairs: PairRate[] }>("/pairs", { date: day(date) }).then((r) => r.pairs),
+    market,
+    async pairs(date) {
+      const [kept, m] = await Promise.all([
+        call<{ date: string; pairs: Omit<PairRate, "market">[] }>("/pairs", { date: day(date) }).then((r) => r.pairs),
+        market(date).catch(() => null),
+      ]);
+      return kept.map((p): PairRate => {
+        const rate = m ? marketCross(m.perUsd, p.base, p.quote) : null;
+        return { ...p, market: rate !== null && m ? { day: m.day, rate } : null };
+      });
+    },
     currencies: (lang) => call<{ currencies: Currency[] }>("/currencies", { lang }).then((r) => r.currencies),
-    history: (pair, opts = {}) =>
-      call<{ days: HistoryDay[] }>(`/pairs/${pairPath(pair)}/history`, { from: day(opts.from), to: day(opts.to), source: opts.source })
-        .then((r) => r.days),
-    convert: (opts) =>
-      call<Conversion>("/convert", { amount: opts.amount, from: opts.from, to: opts.to, date: day(opts.date), source: opts.source, side: opts.side }),
-    status: () => call<{ freshest: { official: string | null; market: string | null } }>("/status"),
+    async history(pair, opts = {}) {
+      if (opts.source === "market") {
+        const [base, quote] = pair.toUpperCase().split(/[/-]/);
+        if (!base || !quote) throw new RangeError(`a pair is BASE/QUOTE: ${pair}`);
+        const to = day(opts.to) ?? stamp(montevideoNow());
+        const from = day(opts.from) ?? new Date(Date.parse(`${to}T12:00:00Z`) - 30 * 86_400_000).toISOString().slice(0, 10);
+        if (from > to) throw new RangeError("from comes before to");
+        return marketHistory(base, quote, from, to);
+      }
+      return call<{ days: HistoryDay[] }>(`/pairs/${pairPath(pair)}/history`, { from: day(opts.from), to: day(opts.to) }).then((r) => r.days);
+    },
+    async convert(opts) {
+      if ((opts.source ?? "market") === "market") {
+        const m = await market(day(opts.date));
+        const f = opts.from.toUpperCase();
+        const t = opts.to.toUpperCase();
+        const rate = marketCross(m.perUsd, f, t);
+        if (rate === null) throw new RatesError(404, `no market rate for ${f}/${t}`);
+        return { amount: opts.amount, from: f, to: t, date: m.date, day: m.day, source: "market", rate, result: opts.amount * rate };
+      }
+      return call<Conversion>("/convert", { amount: opts.amount, from: opts.from, to: opts.to, date: day(opts.date), source: "official", side: opts.side });
+    },
+    async status() {
+      const [s, m] = await Promise.all([call<{ freshest: { official: string | null } }>("/status"), market().catch(() => null)]);
+      return { freshest: { official: s.freshest.official, market: m?.day ?? null } };
+    },
   };
 }
 

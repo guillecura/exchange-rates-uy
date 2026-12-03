@@ -1,20 +1,22 @@
 import { BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
-import { marketCross, officialCross } from "../rates/convert.ts";
-import { MARKET_CREDIT, PAST_MARKET_CREDIT, marketCredit } from "../rates/market.ts";
+import { officialCross } from "../rates/convert.ts";
+import { MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls } from "../rates/market.ts";
 import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency } from "../rates/money.ts";
-import { backfill, localTime, marketChoices, marketFor, readMarket, readOfficial, type Schedule } from "./read.ts";
+import { backfill, localTime, readOfficial, type Schedule } from "./read.ts";
 import type { Sql } from "./sql.ts";
 import {
   currencies, freshest, history, officialOn, orderPairs, pairs, reversePair, runs, saveCurrency, savePair,
-  type HistoryDay, type Pair, type SeriesKind,
+  type HistoryDay, type Pair,
 } from "./store.ts";
 
 /**
  * The HTTP API: `Request` in, `Response` out, the same on Workers, Node and Deno.
  *
  * Public (`GET /api/...`, or wherever `base` puts it): anybody may read it, from
- * any origin. Rates are public data, and the point of keeping them in one place is
- * that every app reads them from there.
+ * any origin. The bank's rates are public data, and the point of keeping them in one
+ * place is that every app reads them from there. The market is not answered here
+ * (2.0): ExchangeRate-API's terms let no product hand its figures on, so the clients
+ * read it themselves; the index says where (`market`).
  *
  * Clock (`/api/tick`): for a platform whose scheduler calls a URL (Vercel Cron,
  * Supabase's pg_cron with pg_net, a GitHub Action, crontab and curl), behind the
@@ -39,10 +41,8 @@ export interface ApiOptions {
   maxAge: number;
   /** Who may read the public API; open to everybody without it. */
   access?: Access;
-  /** The `pastCurrencies` option: which currencies a past market day keeps (the rest is the archive's). */
-  pastCurrencies?: readonly string[];
   /** A pair's history; read from the database as asked without it (`seriesCache` keeps it in memory). */
-  history?: (kind: SeriesKind, base: string, quote: string, from: string, to: string) => Promise<HistoryDay[]>;
+  history?: (base: string, quote: string, from: string, to: string) => Promise<HistoryDay[]>;
   /** Told when the admin API wrote readings (a reading now, a backfill), so what is kept in memory is read again. */
   changed?: () => void;
 }
@@ -123,24 +123,26 @@ export function describe(c: { iso: string; symbol?: string; active?: boolean }, 
   };
 }
 
-/**
- * Each pair with its rate on `day` from both sources: the market's from the first table that has both its currencies
- * (`marketChoices`: the kept one, or the archive's for one a past day does not keep). `pastCurrencies` is the option's.
- */
-export async function pairRates(sql: Sql, list: readonly Pair[], day: string, pastCurrencies?: readonly string[]) {
-  const wanted = [...new Set(list.flatMap((p) => [p.base, p.quote]))];
-  const [official, tables] = await Promise.all([officialOn(sql, day), marketChoices(sql, day, { currencies: wanted, pastCurrencies })]);
+/** Each pair with the bank's rate on `day` (the market's is the client's own read). */
+export async function pairRates(sql: Sql, list: readonly Pair[], day: string) {
+  const official = await officialOn(sql, day);
   return list.map((p) => {
     const o = official ? officialCross(official.perLocal, official.published, p.base, p.quote) : null;
-    const market = tables.find((t) => marketCross(t.perUsd, p.base, p.quote) !== null);
-    const m = market ? marketCross(market.perUsd, p.base, p.quote) : null;
     return {
       pair: p.pair, base: p.base, quote: p.quote, favourite: p.favourite,
       official: o && official ? { day: official.day, buy: o.buy, sell: o.sell } : null,
-      market: m !== null && market ? { day: market.day, rate: m } : null,
     };
   });
 }
+
+/** Where a client reads the market, since this server does not answer it: ExchangeRate-API's today, the archive's past. */
+export const MARKET_ELSEWHERE = {
+  note: "The market is read by the client: ExchangeRate-API's terms let no server hand its figures on.",
+  today: "https://open.er-api.com/v6/latest/USD",
+  credit: MARKET_CREDIT,
+  past: { from: PAST_MARKET_FROM, month: archiveUrls("YYYY-MM")[0] },
+} as const;
+const MARKET_GONE = "the market is not answered here: read it with the client (see the index's `market`)";
 
 export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promise<Response | null> {
   const url = new URL(req.url);
@@ -170,45 +172,38 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
   switch (path) {
     case "":
       return reply({
-        endpoints: ["currencies", "pairs", "pairs/USD-UYU/history", "official", "market", "convert", "status"].map((e) => `${opts.base}/${e}`),
-        credits: { official: BCU_PAGE, market: MARKET_CREDIT, pastMarket: PAST_MARKET_CREDIT },
+        endpoints: ["currencies", "pairs", "pairs/USD-UYU/history", "official", "convert", "status"].map((e) => `${opts.base}/${e}`),
+        credits: { official: BCU_PAGE },
+        market: MARKET_ELSEWHERE,
       }, 200, cache);
 
     case "/currencies":
       return reply({ currencies: (await currencies(sql)).map((c) => describe(c, lang)) }, 200, cache);
 
     case "/pairs":
-      return reply({ date: day, pairs: await pairRates(sql, await pairs(sql), day, opts.pastCurrencies) }, 200, cache);
+      return reply({ date: day, pairs: await pairRates(sql, await pairs(sql), day) }, 200, cache);
 
     case "/official": {
       const o = await officialOn(sql, day);
       return o ? reply({ date: day, ...o, quote: BCU_QUOTE, source: BCU_PAGE }, 200, cache) : refuse("no official reading up to that day", 404);
     }
 
-    case "/market": {
-      const m = await marketFor(sql, day, { pastCurrencies: opts.pastCurrencies });
-      return m ? reply({ date: day, day: m.day, perUsd: m.perUsd, base: "USD", source: m.source, credit: marketCredit(m.source) }, 200, cache) : refuse("no market table up to that day", 404);
-    }
+    case "/market":
+      return refuse(MARKET_GONE, 410);
 
     case "/convert": {
       const amount = Number(q("amount") ?? "1");
       const from = (q("from") ?? "").toUpperCase();
       const to = (q("to") ?? "").toUpperCase();
-      const source = q("source") === "official" ? "official" : "market";
+      if (q("source") === "market") return refuse(MARKET_GONE, 410);
       const side = q("side") === "buy" ? "buy" : q("side") === "mid" ? "mid" : "sell";
       if (!Number.isFinite(amount)) return refuse("amount is a number");
       if (!isKnownCurrency(from) || !isKnownCurrency(to)) return refuse("from and to are ISO currency codes");
-      if (source === "official") {
-        const o = await officialOn(sql, day);
-        const s = o ? officialCross(o.perLocal, o.published, from, to) : null;
-        if (!s || !o) return refuse(`no official rate for ${from}/${to}`, 404);
-        const rate = side === "mid" ? (s.buy + s.sell) / 2 : s[side];
-        return reply({ amount, from, to, date: day, day: o.day, source, side, rate, result: amount * rate }, 200, cache);
-      }
-      const m = await marketFor(sql, day, { currencies: [from, to], pastCurrencies: opts.pastCurrencies });
-      const rate = m ? marketCross(m.perUsd, from, to) : null;
-      if (rate === null || !m) return refuse(`no market rate for ${from}/${to}`, 404);
-      return reply({ amount, from, to, date: day, day: m.day, source, rate, result: amount * rate }, 200, cache);
+      const o = await officialOn(sql, day);
+      const s = o ? officialCross(o.perLocal, o.published, from, to) : null;
+      if (!s || !o) return refuse(`no official rate for ${from}/${to}`, 404);
+      const rate = side === "mid" ? (s.buy + s.sell) / 2 : s[side];
+      return reply({ amount, from, to, date: day, day: o.day, source: "official", side, rate, result: amount * rate }, 200, cache);
     }
 
     case "/status":
@@ -219,14 +214,13 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
   if (h) {
     const base = h[1]!.toUpperCase();
     const quote = h[2]!.toUpperCase();
-    const source = q("source") === "market" ? "market" : "official";
+    if (q("source") === "market") return refuse(MARKET_GONE, 410);
     const to = q("to") ?? today;
     const from = q("from") ?? shift(to, -30);
     if (!isDay(from) || !isDay(to) || from > to) return refuse("from and to are YYYY-MM-DD, from first");
     if (Date.parse(to) - Date.parse(from) > 3700 * 86_400_000) return refuse("ten years at most at once");
-    const days = await (opts.history ?? ((k, b, q, f, t) => history(sql, k, b, q, f, t)))(source, base, quote, from, to);
-    const credits = source === "market" ? { live: MARKET_CREDIT, past: PAST_MARKET_CREDIT } : undefined;
-    return reply({ pair: `${base}/${quote}`, source, from, to, days, ...(credits ? { credits } : {}) }, 200, cache);
+    const days = await (opts.history ?? ((b, q, f, t) => history(sql, b, q, f, t)))(base, quote, from, to);
+    return reply({ pair: `${base}/${quote}`, source: "official", from, to, days }, 200, cache);
   }
   return refuse("not found", 404);
 }
@@ -248,7 +242,7 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
     const kept = await currencies(sql, true);
     const keptIso = new Set(kept.map((c) => c.iso));
     const all = await pairs(sql, true);
-    const rated = await pairRates(sql, all, today, opts.pastCurrencies);
+    const rated = await pairRates(sql, all, today);
     return json({
       currencies: kept.map((c) => ({ ...describe(c, lang), active: c.active, ownSymbol: c.symbol })),
       pairs: rated.map((r, i) => ({ ...r, active: all[i]!.active })),
@@ -307,9 +301,9 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
     }
 
     case "read": {
-      const [official, market] = await Promise.all([readOfficial(sql, today), readMarket(sql)]);
+      const official = await readOfficial(sql, today);
       opts.changed?.();
-      return json({ ok: !("error" in official) && !("error" in market), official, market });
+      return json({ ok: !("error" in official), official });
     }
 
     case "backfill": {

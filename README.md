@@ -19,7 +19,7 @@
 </p>
 <!-- /header -->
 
-**Uruguay's exchange rates, on your own backend.** The **official** rate (Banco Central del Uruguay: buying and selling, every working day) and the **market** rate (ExchangeRate-API: every currency, every day; its past back to March 2024 from the archive this package ships), any pair between the currencies you choose, read on the schedule you choose, served by an API, a public page with a converter, and a panel to add currencies and pairs.
+**Uruguay's exchange rates, on your own backend.** The **official** rate (Banco Central del Uruguay: buying and selling, every working day), any pair between the currencies you choose, read on the schedule you choose, served by an API, a public page with a converter, and a panel to add currencies and pairs. And the **market** rate (ExchangeRate-API: every currency, every day; its past back to March 2024 from the archive this package ships), read by the clients themselves, since its terms let no server hand it on.
 
 **Demo: [rates.whitebear.io](https://rates.whitebear.io)**, Whitebear's rates tool, running on this package.
 
@@ -56,7 +56,7 @@ No API keys and no accounts: both sources are free and open. It brings no databa
 - [Connect an app](#connect-an-app)
 - [The library](#the-library)
 - [How it keeps the rates](#how-it-keeps-the-rates)
-- [The market's past](#the-markets-past)
+- [The market](#the-market)
 - [With an AI agent](#with-an-ai-agent)
 - [Credits](#credits)
 
@@ -68,10 +68,11 @@ Neither replaces the other, and they are never averaged: an average of an offici
 
 ## What it does
 
-- **Reads both sources on a schedule**: the BCU at 10, 14 and 18 in Montevideo on working days and the market at 10 and 18 by default, or whatever you set. Each slot is claimed in the database before it is read, so restarts, several instances or a late trigger never read twice, and a slot missed while the server was down is read on its next tick.
-- **Keeps what the sources said, as they said it**: the bank's reading of each currency per day (with the dollar arbitrage it publishes) and the market's table per day: whole (about 160 currencies) for the newest week, and before that only for the currencies of your pairs ([`pastCurrencies`](#the-markets-past)), since the package's archive has every other.
-- **Answers any pair**. Official: what the bank published directly where it did, else a division through the peso with both spreads compounded, which is what going through it costs. Market: one column over another. A pair is computed when asked, so one added today has its history at once (a market pair with a currency new to your pairs, once the ticks have kept its past: a few days).
+- **Reads the bank on a schedule**: at 10, 14 and 18 in Montevideo on working days by default, or whatever you set. Each slot is claimed in the database before it is read, so restarts, several instances or a late trigger never read twice, and a slot missed while the server was down is read on its next tick.
+- **Keeps what the bank said, as it said it**: its reading of each currency per day, with the dollar arbitrage it publishes.
+- **Answers any pair**: what the bank published directly where it did, else a division through the peso with both spreads compounded, which is what going through it costs. A pair is computed when asked, so one added today has its history at once.
 - **Serves an API** anybody may read from any origin, **a public page** with the pairs and a converter, and **a panel** to add currencies and pairs, retire, star and order them, read now, and load the bank's history back to 2018 or earlier.
+- **Leaves the market to the clients**: the JavaScript, Swift and Kotlin clients read ExchangeRate-API themselves (and the page, in the browser), with a server or without one, and the market's past from the package's archive. Its terms let anybody use its figures, for money too, with its credit beside them, but let no product hand them on: a server that answered them would be one ([why](#the-market)).
 - **Writes rates the way people read them**: four digits that mean something (`40.08`, `0.0256`, `1592`), and money with its code, because `$` alone says nothing.
 
 ## Quick start
@@ -82,7 +83,7 @@ Neither replaces the other, and they are never averaged: an average of an offici
 ADMIN_TOKEN=a-long-secret npx exchange-rates-uy serve --port 8787 --database ./rates.db
 ```
 
-The page is `/`, the API `/api`, the panel `/admin` (with `ADMIN_TOKEN`). The environment sets the rest: `RATES_CURRENCIES=USD,UYU,EUR`, `RATES_PAIRS=USD/UYU,EUR/UYU`, `RATES_OFFICIAL_HOURS=10,14,18`, `RATES_MARKET_HOURS=10,18`, `RATES_TIMEZONE`, `RATES_TITLE`, `RATES_LANG=es|en`, `CRON_SECRET`.
+The page is `/`, the API `/api`, the panel `/admin` (with `ADMIN_TOKEN`). The environment sets the rest: `RATES_CURRENCIES=USD,UYU,EUR`, `RATES_PAIRS=USD/UYU,EUR/UYU`, `RATES_OFFICIAL_HOURS=10,14,18`, `RATES_TIMEZONE`, `RATES_TITLE`, `RATES_LANG=es|en`, `CRON_SECRET`.
 
 In code, on SQLite or on Postgres ([`examples/node`](examples/node)):
 
@@ -172,7 +173,7 @@ export const handler = lambdaHandler({ sql: pgSql(new pg.Pool({ connectionString
 
 ## Pairs and currencies
 
-A **currency** is its ISO code and nothing else: its name in each language, its mark and its decimals come from the platform (`Intl`). If the BCU quotes it (34 currencies, from the dollar to the Peruvian sol), it joins the official reading the moment it is kept; the market has all of them anyway.
+A **currency** is its ISO code and nothing else: its name in each language, its mark and its decimals come from the platform (`Intl`). If the BCU quotes it (34 currencies, from the dollar to the Peruvian sol), it joins the official reading the moment it is kept; the market, which the clients read, has all of them anyway.
 
 A **pair** is two kept currencies, `BASE/QUOTE`: one `BASE` buys this many `QUOTE`. `USD/UYU` is pesos per dollar, `EUR/USD` dollars per euro, `USD/ARS` Argentine pesos per dollar through the Uruguayan peso.
 
@@ -188,7 +189,6 @@ Three ways to choose them:
 schedule: {
   timeZone: "America/Montevideo",                                        // the hours below are this zone's
   official: { hours: [10, 14, 18], weekdays: [1, 2, 3, 4, 5] },          // the BCU publishes on working days
-  market:   { hours: [10, 18],     weekdays: [0, 1, 2, 3, 4, 5, 6] },    // its table is rebuilt once a day
 }
 ```
 
@@ -200,13 +200,15 @@ Any hours and any days. Whatever runs it only has to call `tick` often enough (e
 
 | Endpoint | What |
 | --- | --- |
-| `/api/pairs` | The kept pairs, each with its official rate (`buy`, `sell`, `day`) and its market rate (`rate`, `day`). |
-| `/api/pairs/USD-UYU/history?from=&to=&source=official\|market` | One pair, day by day (up to ten years per call). |
-| `/api/convert?amount=100&from=USD&to=UYU&source=official\|market&side=buy\|sell\|mid` | An amount in another currency. |
+| `/api/pairs` | The kept pairs, each with its official rate (`buy`, `sell`, `day`). |
+| `/api/pairs/USD-UYU/history?from=&to=` | One pair, day by day (up to ten years per call). |
+| `/api/convert?amount=100&from=USD&to=UYU&side=buy\|sell\|mid` | An amount in another currency, at the official rate. |
 | `/api/official` | The bank's reading: each currency in pesos (`perLocal`) and what it published against the dollar (`published`). |
-| `/api/market` | The market's table: how many of each currency buy one dollar (`perUsd`), whose it is (`source`: `live` or `past`) and its credit. `?date=` back to 2024-03-02. |
 | `/api/currencies?lang=es` | The kept currencies: name, mark, decimals, whether the BCU quotes them. |
-| `/api/status` | The newest day of each source and the last readings. |
+| `/api/status` | The bank's newest day and the last readings. |
+| `/api` | The endpoints, the credits, and where a client reads the market (`market`). |
+
+There is no market here: `/api/market`, and `source=market` on `convert` and `history`, answer 410. The [clients](#connect-an-app) read it themselves and add it to `pairs()`, `convert` and `history` as before ([why](#the-market)).
 
 ```json
 GET /api/pairs
@@ -214,8 +216,7 @@ GET /api/pairs
   "date": "2026-11-25",
   "pairs": [
     { "pair": "USD/UYU", "base": "USD", "quote": "UYU", "favourite": true,
-      "official": { "day": "2026-11-24", "buy": 40.697, "sell": 40.697 },
-      "market": { "day": "2026-11-24", "rate": 40.532 } }
+      "official": { "day": "2026-11-24", "buy": 40.697, "sell": 40.697 } }
   ]
 }
 ```
@@ -246,8 +247,6 @@ createExchangeRates({                 // exchangeRatesWorker({…}), serve({…}
   authorize: (req) => …,              // instead of the token: any check on the request
   cronSecret: "…",                    // the bearer a scheduler sends to /api/tick
   schedule: { … },                    // see above
-  pastMarketPerTick: 2,               // past market days each tick keeps (0: none)
-  pastCurrencies: ["EUR", …],         // whose market past is kept (every pair's by default; the dollar and the peso always)
   seed: { currencies: [...], pairs: [...] },
   page: { title, tagline, footer, lang: "es" },
   publicPage: true,                   // false: the API only
@@ -271,10 +270,12 @@ What a browser says about where a call comes from stops other web pages from usi
 
 ## Connect an app
 
-One package, three clients, all in this repository, with the same calls and names (`official`, `market`, `pairs`, `currencies`, `history`, `convert`) and **two ways to answer them**:
+One package, three clients, all in this repository, with the same calls and names (`official`, `market`, `pairs`, `currencies`, `history`, `convert`) and **two ways to answer the bank's**:
 
-- **With a server**: give the client its address. It asks your exchange-rates-uy server, which keeps the history, the pairs you chose and the market's past days.
-- **Without one**: give it nothing, or the pairs you want. It reads the BCU and the market itself, with the same arithmetic the server uses, and a market's past day from the package's archive (below). Nothing to deploy. What it cannot do alone: the market's days after the newest release's archive (a server keeps them), and the BCU from a web page (the bank lets no other site call it; on a phone, a server or a script it is fine).
+- **With a server**: give the client its address. It asks your exchange-rates-uy server for the official rates, their history and the pairs you chose.
+- **Without one**: give it nothing, or the pairs you want. It reads the BCU itself, with the same arithmetic the server uses. Nothing to deploy. What it cannot do: the BCU from a web page (the bank lets no other site call it; on a phone, a server or a script it is fine).
+
+**The market is read by the client either way**: ExchangeRate-API's table for today, the package's archive for a day gone by ([below](#the-market)). With a server, `pairs()` is the server's pairs with the market worked out on the device, and `market()`, `convert` (`source: "market"`, the default) and `history` (`source: "market"`) never ask the server. An app that shows the market shows its credit beside it (`market.credit`); one that only needs the official rate never reads it, and owes nobody a credit.
 
 | Platform | Install from this repository |
 | --- | --- |
@@ -325,7 +326,7 @@ val bank = rates.official()                                // suspends, on Dispa
 val usd = rates.history("USD/UYU", from = "2026-01-01")
 ```
 
-A refused call fails with the status and the server's own words (`RatesError`, `RatesError`, `RatesException`). A key belongs on a server: in a phone app it can be read out of the binary, so there it only says which app is asking; give each app its own. Showing the market's figures? Keep its credit beside them: `market.credit` carries the one its `source` asks for.
+A refused call fails with the status and the server's own words (`RatesError`, `RatesError`, `RatesException`). A key belongs on a server: in a phone app it can be read out of the binary, so there it only says which app is asking; give each app its own. Showing the market's figures? Keep its credit beside them, on every screen that shows them: `market.credit` carries the one its `source` asks for.
 
 ## The library
 
@@ -348,37 +349,32 @@ currencyName("UYU", "es");       // "peso uruguayo"
 
 ## How it keeps the rates
 
-Seven tables, prefixed (`rates_` by default), created and migrated by the server on its first request:
+Seven tables, prefixed (`rates_` by default), created and migrated by the server on its first request (six in use):
 
 | Table | What |
 | --- | --- |
 | `currency`, `pair` | What you chose: the kept currencies (and their own marks), the pairs (order, starred, active). |
 | `official` | The bank's reading: one row per day and currency, buying and selling in pesos, and its published dollar arbitrage. |
-| `market` | The market's table: one row per day and currency, units per dollar. Every currency for the newest week; before that, `pastCurrencies`' ([below](#the-markets-past)). |
+| `market` | Where 1.x kept the market's tables. 2.0 neither reads nor writes it: drop it when you like. |
 | `slot` | Which slot of each day was read, so none is read twice. |
 | `log` | Each reading and how it went (90 days). |
-| `meta` | How far the schema has migrated, how far back the ticks have kept the market's past and for which currencies, the past days they could not keep yet, how far old whole tables have been cut down, and whether the indexes by currency and day are built. |
+| `meta` | How far the schema has migrated, and whether the index by currency and day is built. |
 
-Retiring a currency or a pair only hides it: the readings stay, and bringing it back brings its history back (a retired pair's currencies stay in the default `pastCurrencies`).
+Retiring a currency or a pair only hides it: the readings stay, and bringing it back brings its history back.
 
-A pair's history is answered from memory once the source's index by currency and day is built (below): each currency's days are read from the earliest day asked for on (that currency's rows and nothing else), any pair and range within them comes from there, and an earlier day asked for reads only the days missing. A range that ends long before the newest day (more than a month, and more than its own length) reads only its own days of a currency not in memory from its first day, and keeps nothing; the same currency asked that way again within ten minutes is read from that day on and kept, so repeats come from memory. An instance reads them again when the source keeps a newer day (it looks once a minute), ten minutes after it read them, or when a tick of its own kept or cut something, so however many history requests arrive, what the database is asked grows with the days asked for, not with the requests. Until the index is built, each history request reads its range by day, as it always did.
+A pair's history is answered from memory once the index by currency and day is built (below): each currency's days are read from the earliest day asked for on (that currency's rows and nothing else), any pair and range within them comes from there, and an earlier day asked for reads only the days missing. A range that ends long before the newest day (more than a month, and more than its own length) reads only its own days of a currency not in memory from its first day, and keeps nothing; the same currency asked that way again within ten minutes is read from that day on and kept, so repeats come from memory. An instance reads them again when the bank's table has a newer day (it looks once a minute), ten minutes after it read them, or when a tick of its own kept something, so however many history requests arrive, what the database is asked grows with the days asked for, not with the requests. Until the index is built, each history request reads its range by day, as it always did.
 
 ### Upgrading
 
 An upgrade migrates on its first request. From 1.7.1 there is nothing to migrate, so that request writes nothing.
 
-`market` and `official` get an index by currency and day, so a pair's history reads its two currencies and not every currency of every day (on D1, a year of USD/UYU went from 58,560 rows read to 367). Building one writes an entry per row already kept, and D1's free plan allows 100,000 rows written a day, so it is not a migration: the ticks build each once its table has at most 25,000 rows (counted at most once per newest day; `meta` says when it is built), the market's once its old whole tables are cut down (below). An index already there is only written down. Until then a history reads its range by day, as before; a bank table kept for many currencies since 2018 may never be that small (every one the bank quotes, 34, is about 79,000 rows), and then reads by day for good, a few dozen rows a day asked.
+**From 1.x to 2.0**, the market leaves the server ([why](#the-market)):
 
-The market's past is kept only for `pastCurrencies` (every pair's, the dollar and the peso). A database from before has every currency of every day it kept: the ticks cut those tables down, a day per tick, oldest first from 2 March 2024 (no archive has a day before it, so one stays whole), and only a day the archive of the version running has itself. A day it lacks stays whole: for good when it is a gap in the archive, and until an upgrade when it comes after the archive's last day, so it keeps answering its own rates. Until a day is cut, it answers as before; after, a currency it no longer keeps is answered from the archive, on that very day. A pair's market history with a currency outside `pastCurrencies` keeps only the days still whole. Adding such a pair later (or the currency to `pastCurrencies`) has the ticks keep its past again, starting from the newest day.
+- The server no longer reads ExchangeRate-API. `/api/market` answers 410, and so do `source=market` on `convert` and `history`; `pairs` carries no `market`; `status` has no market day. The options `pastMarketPerTick` and `pastCurrencies`, the schedule's `market` and `RATES_MARKET_HOURS` are gone.
+- The clients at 2.0 read the market themselves, with the same calls, so an app that only updates its client keeps every figure it showed. An app that calls the API by hand for the market reads it the way the clients do: ExchangeRate-API's table for today, the archive for a day gone by.
+- The `market` table and its `meta` keys stay as 1.x left them, unread: drop the table by hand when you like (`drop table rates_market`; on D1 dropping writes no rows).
 
-Measured on a local D1, from a 1.7.1 database (160,800 market rows, 11,630 of the bank's since 2018) at a 15-minute cron:
-
-| Day | Rows written | Of which |
-| --- | --- | --- |
-| The first | about 27,000 | 11,631 the bank's index, 14,784 the 96 days cut (154 rows deleted each) |
-| Each while cutting (about ten) | about 15,500 | 14,784 the days cut |
-| The one it ends | about 15,000 | 8,549 the market's index |
-| After | about 700 | the readings |
+`official` gets an index by currency and day, so a pair's history reads its two currencies and not every currency of every day. Building it writes an entry per row already kept, and D1's free plan allows 100,000 rows written a day, so it is not a migration: the ticks build it once the table has at most 25,000 rows (counted at most once per newest day; `meta` says when it is built). An index already there is only written down. Until then a history reads its range by day, as before; a bank table kept for many currencies since 2018 may never be that small (every one the bank quotes, 34, is about 79,000 rows), and then reads by day for good, a few dozen rows a day asked.
 
 ## With an AI agent
 
@@ -410,31 +406,27 @@ npm takes the package only from [the archive's workflow](.github/workflows/archi
 - **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`: it adds whatever days there are, bumps, commits, tags and publishes, even when no day was added.
 - **A tag pushed**: `npm version minor && git push --follow-tags` pushes the commit and its tag `v<version>`, and the workflow publishes that tag when package.json says the same version and npm does not have it yet.
 
-## The market's past
+## The market
 
-ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0) within about one percent of ExchangeRate-API's. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) that publishes the package when a month was added), and it is free to use as it is:
+ExchangeRate-API's open endpoint lets anybody use its figures, for money too, with a credit beside them: "Rates By Exchange Rate API", linked, on the pages that show them. What it does not allow is handing them on: its data "may only be used for your end purposes and not in any product or service that offers programmatic or automatic access to exchange rate data". A server whose API answers them is such a service, whoever it is open to. So since 2.0 the server does not read it, and whoever shows the market reads it: the clients (JavaScript, Swift, Kotlin), on the device or the backend that shows it, and the public page, in the browser. ExchangeRate-API rebuilds its table once a day; the clients read it at most once every ten minutes.
+
+### Its past
+
+ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0, so it may be handed on and asks no credit) within about one percent of ExchangeRate-API's. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) that publishes the package when a month was added), and it is free to use as it is:
 
 ```js
-const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/2026-11.json").then((r) => r.json());
+const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-11.json").then((r) => r.json());
 nov.days["2026-11-20"].UYU;   // pesos per dollar that day
 ```
 
-Every client and server reads a past day from there at the version it runs (`exchange-rates-uy@<version>` on jsDelivr, or the repository's tag `v<version>` when jsDelivr fails), a month a request, kept in memory; nothing else is asked for the past. A server never reads a newer copy, since what it keeps it keeps for good. A client without a server keeps nothing, so for a day its version's archive does not have (a month after it, or the rest of a month the release was cut in) it reads the newest release's copy of that month (`@1`, or the repository's `main`). A day's table is taken only whole and plausible (the peso in it, every figure a finite number above zero); one that is not counts as missing. ExchangeRate-API's daily tables, which a server keeps, are not in the archive: its terms let you keep them, not publish them.
-
-A day before the server started reading the market, or one a reading missed, comes from the archive:
-
-- **A day asked for** (`/api/market?date=`, `convert`, `pairs`) is answered from the archive at once, and not kept: a reader's request writes nothing.
-- **The ticks** keep the past, newest first, `pastMarketPerTick` days each (2 by default; 0 turns it off), so a pair's market history (`source=market`) reaches back to March 2024 within a week, with each day's `source` (`live` when every figure it was worked out from is ExchangeRate-API's).
-- **Only for `pastCurrencies`**: each past day keeps the currencies of your pairs (retired ones too), the dollar and the peso, about five rows instead of 160, which is what keeps a free database's daily writes low (on D1, a past day kept costs about 15 rows written instead of 480: at the defaults and a 15-minute cron, about 3,000 a day for five days, then nothing). Today's table and the newest week's stay whole, for the converter; an older whole table is cut down to `pastCurrencies`, a day per tick, once the archive of the version running has that very day (until then it stays whole, so every currency still converts there with its own rate; a day after the archive's last waits for an upgrade). Any other currency on a past day (`/api/market?date=`, `convert`, `pairs`) is answered from the archive, never kept, so a day kept for a few currencies turns none away. A currency that joins them (a pair added) has the ticks start again from the newest day, adding its rows to the days already kept.
-- **A day the ticks could not keep** is listed (in `meta`) and asked for again: one whose archive could not be read, on the next ticks (`pastMarketPerTick` of them each); one the archive of the version running lacks, after an upgrade, which also looks again for every day since the ticks began that is not kept, a day a reading of the market missed among them. A day kept leaves the list.
-- A day the archive lacks answers the last one before it (within a week), with its own `day`. A day before 2024-03-02 has no market table: ask for the official rate there.
+Every client reads a past day from there at the version it runs (`exchange-rates-uy@<version>` on jsDelivr, or the repository's tag `v<version>` when jsDelivr fails), a month a request, kept in memory; nothing else is asked for the past. For a day its version's archive does not have (a month after it, or the rest of a month the release was cut in) it reads the newest release's copy of that month (`@2`, or the repository's `main`). A day's table is taken only whole and plausible (the peso in it, every figure a finite number above zero); one that is not counts as missing, and a day the archive lacks answers the last one before it (within a week), with its own `day`. The days of the month under way reach the archive when the month ends, so until then a day gone by in it answers the archive's last. A day before 2024-03-02 has no market table: ask for the official rate there. ExchangeRate-API's daily tables are not in the archive: its terms let you use them, not publish them.
 
 ## Credits
 
-This package only reads the sources; it holds no licence for them. Whoever runs it, a server or an app in direct mode, reads Banco Central del Uruguay and ExchangeRate-API on their own behalf and answers for following their terms (ExchangeRate-API's include the credit below and not republishing its tables).
+This package only reads the sources; it holds no licence for them. Whoever runs it, a server or an app, reads Banco Central del Uruguay and ExchangeRate-API on their own behalf and answers for following their terms (ExchangeRate-API's include the credit below and not handing its figures on, which is why the server does not read it).
 
 - Official rates: [Banco Central del Uruguay](https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx).
-- Market rates: [Rates By Exchange Rate API](https://www.exchangerate-api.com). Their free tier asks for this credit beside their figures, and the public page shows it: keep it if you build your own.
+- Market rates: [Rates By Exchange Rate API](https://www.exchangerate-api.com). Their open endpoint asks for this credit beside their figures, on every page or screen that shows them, and the public page shows it: keep it in any app that shows the market.
 - The market's past days: this package's archive, public domain (CC0); a `past` day's `credit` points here.
 
 Made by [Guille Cura](https://github.com/guillecura). It keeps the rates for [Whitebear](https://whitebear.io)'s products ([rates.whitebear.io](https://rates.whitebear.io)) and for [Umino](https://github.com/Umino-Trade).

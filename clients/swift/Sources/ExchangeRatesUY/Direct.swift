@@ -5,6 +5,9 @@ import Foundation
 /// time, and ExchangeRate-API's table; the market's past days (from 2 March 2024) from the package's own archive
 /// (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest release's for a day
 /// this version's lacks.
+///
+/// The market is always read here, with a server or without one (`RatesClient.marketReader`): ExchangeRate-API's terms
+/// let no server hand its figures on, so whoever shows them reads them, with its credit beside them.
 struct Direct: Sendable {
     let pairs: [(base: String, quote: String)]
     let isos: [String]
@@ -47,12 +50,12 @@ struct Direct: Sendable {
         ].compactMap(URL.init(string:))
     }
 
-    /// The newest release's copy (`@1` on npm, the repository's `main`), which grows every month: read only for a day
+    /// The newest release's copy (`@2` on npm, the repository's `main`), which grows every month: read only for a day
     /// `archiveURLs` cannot give (its month lacks the day, or there is no such month: an app built before it). Nothing
     /// here is kept for good, and each day of it is still taken only whole and plausible (`plausible`).
     static func floatingArchiveURLs(_ month: String) -> [URL] {
         [
-            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/\(month).json",
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/\(month).json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/\(month).json",
         ].compactMap(URL.init(string:))
     }

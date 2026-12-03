@@ -13,7 +13,9 @@
  *
  * The **BCU** (Banco Central del Uruguay) is the official one (`bcu.ts`): buying
  * and selling, once a working day. **ExchangeRate-API** is the market
- * (`market.ts`): one number, every currency, every day. Neither replaces the other
+ * (`market.ts`): one number, every currency, every day, read by whoever shows it
+ * (its terms let no server hand it on, so `exchange-rates-uy/server` does not read
+ * it; the clients do). Neither replaces the other
  * and that is why they are two readings and not an average: an average of an
  * official rate and a market one is a figure that is true nowhere.
  */

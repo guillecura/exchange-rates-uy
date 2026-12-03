@@ -8,6 +8,5 @@ await serve({
   schedule: {
     timeZone: "America/Montevideo",
     official: { hours: [10, 14, 18], weekdays: [1, 2, 3, 4, 5] },
-    market: { hours: [9, 13, 17, 21], weekdays: [0, 1, 2, 3, 4, 5, 6] },
   },
 });

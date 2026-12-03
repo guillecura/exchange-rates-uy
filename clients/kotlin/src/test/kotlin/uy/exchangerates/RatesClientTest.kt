@@ -31,7 +31,11 @@ class RatesClientTest {
 
     @AfterTest fun stop() = server.stop(0)
 
-    private fun client(key: String? = "app-key") = RatesClient("http://127.0.0.1:${server.address.port}/api/", key)
+    /** On the local server, its market read from here too (never from the network). */
+    private fun client(key: String? = "app-key"): RatesClient {
+        val root = "http://127.0.0.1:${server.address.port}"
+        return RatesClient.server("$root/api/", key, Direct(emptyList(), emptyList(), 15_000, "$root/bcu", "$root/market", { listOf("$root/archive/$it") }, { emptyList() }))
+    }
 
     @Test fun officialWithTheKey() = runBlocking {
         answer = 200 to """{"date":"2026-11-25","day":"2026-11-24","perLocal":{"UYU":{"buy":1,"sell":1},"USD":{"buy":39.5,"sell":41.9}},"published":{},"quote":"UYU","source":"https://www.bcu.gub.uy"}"""
@@ -41,9 +45,8 @@ class RatesClientTest {
         assertEquals(Spread(39.5, 41.9), bank.perLocal["USD"])
     }
 
-    @Test fun marketAndPesosPerUnit() = runBlocking {
-        answer = 200 to """{"date":"2026-11-25","day":"2026-11-24","perUsd":{"USD":1,"UYU":40.5,"EUR":0.81},"base":"USD","credit":{"label":"Rates By Exchange Rate API","href":"https://www.exchangerate-api.com"}}"""
-        val market = client().market()
+    @Test fun pesosPerUnit() {
+        val market = Market("2026-11-25", "2026-11-24", mapOf("USD" to 1.0, "UYU" to 40.5, "EUR" to 0.81), "USD", Direct.CREDIT)
         assertEquals(40.5, market.perLocal()["USD"])
         assertEquals(50.0, market.perLocal()["EUR"]!!, 1e-9)
     }
@@ -51,7 +54,7 @@ class RatesClientTest {
     @Test fun historyPath() = runBlocking {
         answer = 200 to """{"pair":"USD/UYU","source":"official","from":"2026-11-01","to":"2026-11-30","days":[{"day":"2026-11-24","buy":39.5,"sell":41.9}]}"""
         val days = client().history("usd/uyu", from = "2026-11-01")
-        assertEquals("/api/pairs/USD-UYU/history?from=2026-11-01&source=official", lastPath)
+        assertEquals("/api/pairs/USD-UYU/history?from=2026-11-01", lastPath, "the official history: no source asked")
         assertEquals(listOf("2026-11-24"), days.map { it.day })
     }
 
@@ -60,6 +63,81 @@ class RatesClientTest {
         val e = assertFailsWith<RatesException> { runBlocking { client(key = null).pairs() } }
         assertEquals(403, e.status)
         assertEquals("this API is for its allowed sites and keys", e.message)
+    }
+
+    /**
+     * A server and the market's sources on one port: the server under `/api/` (official only, as 2.0 answers), the
+     * market's table and archive beside it. Every path asked is in the list returned; [marketDown] fails the market.
+     */
+    private fun serverAndMarket(marketDown: Boolean = false): MutableList<String> {
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.removeContext("/")
+        server.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            asked.add(ex.requestURI.toString())
+            val (code, body) = when {
+                path == "/api/pairs" -> 200 to """{"date":"2026-11-25","pairs":[""" +
+                    """{"pair":"USD/UYU","base":"USD","quote":"UYU","favourite":true,"official":{"day":"2026-11-24","buy":39.5,"sell":41.9}},""" +
+                    """{"pair":"EUR/USD","base":"EUR","quote":"USD","favourite":false,"official":{"day":"2026-11-24","buy":1.16,"sell":1.16}},""" +
+                    """{"pair":"XAU/UYU","base":"XAU","quote":"UYU","favourite":false,"official":null}]}"""
+                path == "/api/convert" -> 200 to """{"amount":100,"from":"USD","to":"UYU","date":"2026-11-25","day":"2026-11-24","source":"official","side":"buy","rate":39.5,"result":3950}"""
+                path == "/api/pairs/USD-UYU/history" -> 200 to """{"pair":"USD/UYU","source":"official","days":[{"day":"2026-11-24","buy":39.5,"sell":41.9}]}"""
+                path.startsWith("/api/") -> 410 to """{"error":"the market is read by the client"}"""
+                marketDown -> 503 to ""
+                path.startsWith("/archive/") -> {
+                    val month = path.removePrefix("/archive/")
+                    val days = (1..28).joinToString(",") { "\"$month-%02d\":{\"UYU\":40,\"EUR\":0.9}".format(it) }
+                    200 to """{"base":"USD","month":"$month","days":{$days}}"""
+                }
+                else -> 200 to """{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86,"JPY":155}}"""
+            }
+            val bytes = body.toByteArray()
+            ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        return asked
+    }
+
+    @Test fun onAServerThePairsAreItsOfficialAndTheMarketReadHere() = runBlocking {
+        val asked = serverAndMarket()
+        val pairs = client().pairs("2026-11-25")
+        assertEquals(listOf("USD/UYU", "EUR/USD", "XAU/UYU"), pairs.map { it.pair })
+        assertEquals(OfficialRate("2026-11-24", 39.5, 41.9), pairs[0].official, "the server's")
+        assertEquals(MarketRate("2026-11-23", 40.5), pairs[0].market, "the market's table of its own day")
+        assertEquals(1 / 0.86, pairs[1].market!!.rate, 1e-12)
+        assertEquals(null, pairs[2].market, "no rate for a currency the table lacks")
+        assertEquals(listOf("/api/pairs?date=2026-11-25"), asked.filter { it.startsWith("/api/") })
+        assertEquals(true, "/market" in asked)
+    }
+
+    @Test fun onAServerAMarketThatCannotBeReadLeavesEveryPairsMarketNull() = runBlocking {
+        serverAndMarket(marketDown = true)
+        val pairs = client().pairs("2026-11-25")
+        assertEquals(listOf(39.5, 1.16, null), pairs.map { it.official?.buy })
+        assertEquals(listOf(null, null, null), pairs.map { it.market })
+    }
+
+    @Test fun onAServerTheMarketIsNeverAskedOfIt() = runBlocking {
+        val asked = serverAndMarket()
+        val rates = client()
+        val today = rates.market()
+        assertEquals("live", today.source)
+        assertEquals("Rates By Exchange Rate API", today.credit.label)
+        assertEquals(40.5, today.perLocal()["USD"])
+        assertEquals("past", rates.market("2026-11-10").source)
+        val c = rates.convert(1.0, "eur", "jpy")
+        assertEquals(Triple("market", null, 155 / 0.86), Triple(c.source, c.side, c.rate))
+        assertEquals("2026-11-23", rates.convert(2.0, "USD", "UYU", date = "2026-11-24", source = Source.MARKET).day)
+        val market = rates.history("USD/UYU", from = "2026-11-21", to = "2026-11-24", source = Source.MARKET)
+        assertEquals(listOf(Triple("2026-11-21", 40.0, "past"), Triple("2026-11-22", 40.0, "past"), Triple("2026-11-23", 40.5, "live")), market.map { Triple(it.day, it.buy, it.source) })
+        assertEquals(emptyList(), asked.filter { it.startsWith("/api/") }, "the market's calls ask nothing of the server")
+        // The bank's rates are still the server's: official only, with the side asked.
+        assertEquals(3950.0, rates.convert(100.0, "USD", "UYU", date = "2026-11-25", source = Source.OFFICIAL, side = Side.BUY).result)
+        assertEquals(listOf("2026-11-24"), rates.history("USD/UYU", from = "2026-11-01").map { it.day })
+        assertEquals(
+            listOf("/api/convert?amount=100.0&date=2026-11-25&from=USD&side=buy&source=official&to=UYU", "/api/pairs/USD-UYU/history?from=2026-11-01"),
+            asked.filter { it.startsWith("/api/") },
+        )
     }
 
     private fun sources() {
@@ -173,7 +251,7 @@ class RatesClientTest {
         assertEquals(listOf("/archive/pinned/npm/2026-10", "/archive/pinned/tag/2026-10", "/archive/floating/npm/2026-10"), asked.toList())
         assertEquals(
             listOf(
-                "https://cdn.jsdelivr.net/npm/exchange-rates-uy@1/data/market/2026-10.json",
+                "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json",
                 "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json",
             ),
             Direct.floatingArchiveUrlsOf("2026-10"),

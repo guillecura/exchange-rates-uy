@@ -40,12 +40,11 @@ export function withTables(sql: Sql, prefix: string): Sql {
  * never an edit to one that shipped. Written in the SQL both dialects read
  * (`double precision`, integers for flags, days as `YYYY-MM-DD` text).
  *
- * What is kept is what the sources said and nothing derived from it: the bank's
- * reading of each currency per day (`{official}`) and the market's table per day
- * (`{market}`: whole for the newest days, the past only for `pastCurrencies`). A pair
- * is arithmetic on those, done when it is asked for, so a pair added today has its
- * history at once (the market's past, once the ticks keep it for a new currency) and
- * turning one around is swapping its two sides.
+ * What is kept is what the bank said and nothing derived from it: its reading of
+ * each currency per day (`{official}`). A pair is arithmetic on that, done when it is
+ * asked for, so a pair added today has its history at once and turning one around is
+ * swapping its two sides. `{market}` is where 1.x kept the market's tables: 2.0 neither
+ * reads nor writes it (the clients read the market), so it can be dropped by hand.
  */
 export const MIGRATIONS: readonly string[] = [
   `create table if not exists {currency} (
@@ -99,15 +98,13 @@ export const MIGRATIONS: readonly string[] = [
 ];
 
 /**
- * The (iso, day) indexes a pair's history reads by: its two currencies' rows and nothing else, where the (day, iso) key
- * reads every currency of every day in the range (about 160 rows a day for a whole market table). They are not in
- * `MIGRATIONS`, which run on a request before it is answered: building one writes an entry per row already kept, and a
- * free D1 counts each as a row written (100,000 a day), so a market table kept whole for years would spend more than a
- * day's on its first request. The ticks build each once that is cheap (`indexWhenSmall`), and `{meta}` says so
- * (`market_index`, `official_index`); until then a history reads by the day's key, as it always did.
+ * The (iso, day) index a pair's history reads by: its two currencies' rows and nothing else, where the (day, iso) key
+ * reads every currency of every day in the range. Not in `MIGRATIONS`, which run on a request before it is answered:
+ * building it writes an entry per row already kept, and a free D1 counts each as a row written (100,000 a day). The
+ * ticks build it once that is cheap (`indexWhenSmall`), and `{meta}` says so (`official_index`); until then a history
+ * reads by the day's key, as it always did.
  */
 export const ISO_DAY_INDEXES = {
-  market: `create index if not exists {market}_iso_day on {market} (iso, day)`,
   official: `create index if not exists {official}_iso_day on {official} (iso, day)`,
 } as const;
 
