@@ -464,3 +464,35 @@ function countingWrites(sql: Sql): { counted: Sql; writes: string[] } {
     },
   };
 }
+
+both("the Unidad Indexada, published every calendar day, and a currency read ahead of the rest leave the bank's day a working day", async (setup) => {
+  const { app, get, admin } = await setup();
+  const restore = fakeFetch(
+    () => bcuAnswer([
+      dato(2225, "2026-11-27", 40.1, 40.1), dato(9800, "2026-11-27", 6.4, 6.4),
+      dato(9800, "2026-11-28", 6.401, 6.401), dato(9800, "2026-11-29", 6.402, 6.402),
+      dato(1300, "2026-11-30", 0.04, 0.04, 0.001), // a currency loaded with its past up to a day the others weren't read on
+    ]),
+    () => assert.fail("the server never asks the market"),
+  );
+  try {
+    assert.equal((await admin({ kind: "currency", fresh: true, iso: "UI" })).status, 200, "the bank's unit is a currency to keep");
+    assert.equal((await admin({ kind: "currency", fresh: true, iso: "CLP" })).status, 200);
+    await app.read();
+    for (const date of ["2026-11-28", "2026-11-29", "2026-11-30", ""]) {
+      const o = (await get(`/api/official${date ? `?date=${date}` : ""}`)).body;
+      assert.equal(o.day, "2026-11-27", date);
+      assert.deepEqual(o.perLocal.USD, { buy: 40.1, sell: 40.1 }, date);
+      assert.deepEqual(o.perLocal.UI, { buy: 6.4, sell: 6.4 }, date);
+    }
+    const ui = await get("/api/convert?from=UI&to=UYU&source=official&date=2026-11-29");
+    assert.equal(ui.status, 200);
+    assert.equal(ui.body.day, "2026-11-27");
+    assert.equal((await get("/api/convert?from=USD&to=UYU&source=official")).body.rate, 40.1);
+    const h = await get("/api/pairs/UI-UYU/history?from=2026-11-27&to=2026-11-29");
+    assert.equal(h.status, 200);
+    assert.deepEqual(h.body.days.map((d: any) => d.day), ["2026-11-27", "2026-11-28", "2026-11-29"], "its own days, weekends too");
+  } finally {
+    restore();
+  }
+});

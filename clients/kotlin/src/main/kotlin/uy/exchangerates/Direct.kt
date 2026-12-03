@@ -40,8 +40,16 @@ internal class Direct(
             "DKK" to 1800, "USD" to 2225, "CAD" to 2309, "GBP" to 2700, "JPY" to 3600, "PEN" to 4000, "CNY" to 4150,
             "CNH" to 4155, "MXN" to 4200, "HUF" to 4300, "TRY" to 4400, "NOK" to 4600, "PYG" to 4800, "ISK" to 4900,
             "HKD" to 5100, "KRW" to 5300, "RUB" to 5400, "COP" to 5500, "MYR" to 5600, "INR" to 5700, "SEK" to 5800,
-            "CHF" to 5900, "VES" to 6200,
+            "CHF" to 5900, "VES" to 6200, "UP" to 9700, "UI" to 9800, "UR" to 9900,
         )
+        /** The bank's units of account, published every calendar day (the package's BCU_DAILY_UNITS). */
+        val DAILY_UNITS = setOf("UI", "UP", "UR")
+
+        /** Whether a reading is a working day's: a currency in it, not the daily units alone (the package's isWorkingReading). */
+        fun isWorking(r: Reading, wanted: List<String>): Boolean {
+            if (wanted.none { it != "UYU" && it !in DAILY_UNITS }) return true
+            return r.perLocal.keys.any { it != "UYU" && it !in DAILY_UNITS }
+        }
         /** The currencies whose arbitrage the bank publishes as dollars per unit (the package's ARB_DOLLARS_PER_UNIT). */
         val ARB_DOLLARS_PER_UNIT = setOf("EUR", "GBP", "AUD", "NZD", "XDR", "UP", "UI")
         const val BCU_URL = "https://cotizaciones.bcu.gub.uy/wscotizaciones/servlet/awsbcucotizaciones"
@@ -148,11 +156,11 @@ internal class Direct(
         return if (status == 200) parseBcu(body) else emptyList()
     }
 
-    /** The bank's last reading on or before [day], walking back a week at most (weekends, bank holidays). */
+    /** The bank's last working day's reading on or before [day], walking back a week at most (weekends, bank holidays). */
     fun reading(day: String): Reading {
         for (back in 0L until 7L) {
             val d = shift(day, -back)
-            runCatching { bcuBetween(d, d, isos).lastOrNull() }.getOrNull()?.let { return it }
+            runCatching { bcuBetween(d, d, isos).lastOrNull() }.getOrNull()?.takeIf { isWorking(it, isos) }?.let { return it }
         }
         throw RatesException(502, "the BCU published nothing in the week before that day")
     }

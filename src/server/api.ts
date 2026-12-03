@@ -1,7 +1,10 @@
-import { BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
+import { BCU_DAILY_UNITS, BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
 import { officialCross } from "../rates/convert.ts";
 import { MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls } from "../rates/market.ts";
-import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency } from "../rates/money.ts";
+import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency as isIso } from "../rates/money.ts";
+
+/** An ISO currency, or one of the units the bank publishes (the Unidad Indexada: `UI`). */
+const isKnownCurrency = (iso: string) => isIso(iso) || BCU_DAILY_UNITS.has(iso);
 import { backfill, localTime, readOfficial, type Schedule } from "./read.ts";
 import type { Sql } from "./sql.ts";
 import {
@@ -210,7 +213,7 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
       return reply({ freshest: await freshest(sql), runs: await runs(sql, 20) });
   }
 
-  const h = /^\/pairs\/([A-Za-z]{3})[-_/]([A-Za-z]{3})\/history$/.exec(path);
+  const h = /^\/pairs\/([A-Za-z]{2,3})[-_/]([A-Za-z]{2,3})\/history$/.exec(path);
   if (h) {
     const base = h[1]!.toUpperCase();
     const quote = h[2]!.toUpperCase();

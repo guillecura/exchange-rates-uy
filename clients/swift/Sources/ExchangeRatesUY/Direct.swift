@@ -30,8 +30,16 @@ struct Direct: Sendable {
         "XDR": 2, "AUD": 105, "ARS": 500, "BRL": 1000, "EUR": 1111, "CLP": 1300, "NZD": 1490, "ZAR": 1620, "DKK": 1800,
         "USD": 2225, "CAD": 2309, "GBP": 2700, "JPY": 3600, "PEN": 4000, "CNY": 4150, "CNH": 4155, "MXN": 4200, "HUF": 4300,
         "TRY": 4400, "NOK": 4600, "PYG": 4800, "ISK": 4900, "HKD": 5100, "KRW": 5300, "RUB": 5400, "COP": 5500, "MYR": 5600,
-        "INR": 5700, "SEK": 5800, "CHF": 5900, "VES": 6200,
+        "INR": 5700, "SEK": 5800, "CHF": 5900, "VES": 6200, "UP": 9700, "UI": 9800, "UR": 9900,
     ]
+    /// The bank's units of account, published every calendar day (the package's BCU_DAILY_UNITS).
+    static let dailyUnits: Set<String> = ["UI", "UP", "UR"]
+
+    /// Whether a reading is a working day's: a currency in it, not the daily units alone (the package's isWorkingReading).
+    static func isWorking(_ r: Reading, _ wanted: [String]) -> Bool {
+        if !wanted.contains(where: { $0 != "UYU" && !dailyUnits.contains($0) }) { return true }
+        return r.perLocal.keys.contains { $0 != "UYU" && !dailyUnits.contains($0) }
+    }
     /// The currencies whose arbitrage the bank publishes as dollars per unit (the package's ARB_DOLLARS_PER_UNIT).
     static let arbDollarsPerUnit: Set<String> = ["EUR", "GBP", "AUD", "NZD", "XDR", "UP", "UI"]
     static let bcuURL = URL(string: "https://cotizaciones.bcu.gub.uy/wscotizaciones/servlet/awsbcucotizaciones")!
@@ -159,11 +167,11 @@ struct Direct: Sendable {
         return byDay.values.sorted { $0.day < $1.day }
     }
 
-    /// The bank's last reading on or before `day`, walking back a week at most (weekends, bank holidays).
+    /// The bank's last working day's reading on or before `day`, walking back a week at most (weekends, bank holidays).
     func reading(_ day: String) async throws -> Reading {
         for back in 0..<7 {
             let d = Direct.shift(day, -back)
-            if let r = try? await bcuBetween(d, d, isos).last { return r }
+            if let r = try? await bcuBetween(d, d, isos).last, Direct.isWorking(r, isos) { return r }
         }
         throw RatesError(status: 502, message: "the BCU published nothing in the week before that day")
     }

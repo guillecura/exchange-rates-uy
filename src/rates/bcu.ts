@@ -123,6 +123,21 @@ function entries(xml: string): string[] {
 }
 
 /** What the bank said on one day: each currency in pesos, and what it published directly. */
+/**
+ * The bank's units of account (the Unidad Indexada, the Unidad Previsional, the Unidad Reajustable): it publishes them
+ * every calendar day, weekends and holidays too, while the currencies come on working days only.
+ */
+export const BCU_DAILY_UNITS: ReadonlySet<string> = new Set(["UI", "UP", "UR"]);
+
+/**
+ * Whether a reading is a working day's: it holds a currency and not only the daily units. A Saturday answers the
+ * Unidad Indexada alone, and the last reading is Friday's. When only units are wanted, any reading is.
+ */
+export function isWorkingReading(reading: BcuReading, wanted: readonly CurrencySpec[]): boolean {
+  if (!wanted.some((c) => !BCU_DAILY_UNITS.has(c.iso))) return true;
+  return Object.keys(reading.perLocal).some((iso) => iso !== BCU_QUOTE && !BCU_DAILY_UNITS.has(iso));
+}
+
 export interface BcuReading {
   /** The day the bank stamped it, which on a Monday is not the day it was asked. */
   day: string;
@@ -281,7 +296,7 @@ export async function latestBcu(currencies: readonly CurrencySpec[]): Promise<Bc
   for (let back = 0; back < 7; back += 1) {
     const day = stamp(new Date(today.getTime() - back * 86_400_000));
     const reading = await bcuOn(day, currencies).catch(() => null);
-    if (reading) return reading;
+    if (reading && isWorkingReading(reading, currencies)) return reading;
   }
 
   return null;

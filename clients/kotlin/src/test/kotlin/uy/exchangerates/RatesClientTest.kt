@@ -330,5 +330,14 @@ class RatesClientTest {
         assertEquals(emptyList<HistoryDay>(), rates.history("USD/UYU", from = "2026-10-01", to = "2026-10-31", source = Source.MARKET))
         assertEquals(4, asked.size, "September once more, October still remembered")
     }
-}
 
+    @Test fun theBanksUnitsAloneAreNoWorkingDay() {
+        val one = Spread(6.4, 6.4)
+        val saturday = Direct.Reading("2026-11-28", mutableMapOf("UYU" to Spread(1.0, 1.0), "UI" to one), mutableMapOf())
+        val friday = Direct.Reading("2026-11-27", mutableMapOf("UYU" to Spread(1.0, 1.0), "UI" to one, "USD" to Spread(40.1, 40.1)), mutableMapOf())
+        assertEquals(false, Direct.isWorking(saturday, listOf("USD", "UYU", "UI")))
+        assertEquals(true, Direct.isWorking(friday, listOf("USD", "UYU", "UI")))
+        assertEquals(true, Direct.isWorking(saturday, listOf("UI", "UYU")))
+        assertEquals(9800, Direct.BCU_CODES["UI"])
+    }
+}

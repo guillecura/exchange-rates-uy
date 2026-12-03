@@ -62,3 +62,27 @@ test("money: currencies from the platform, rates with four digits that mean some
   assert.equal(ratePlaces(0.024951), 4);
   assert.equal(rate(40.0784, "en"), "40.08");
 });
+
+test("the BCU's units come every calendar day: a direct client's day is the last working one", async () => {
+  const { createDirectClient } = await import("../src/direct.ts");
+  const restore = fakeFetch(
+    (body) => {
+      const d = /FechaDesde>([^<]+)</.exec(body)?.[1] ?? "";
+      if (d === "2026-11-27") return bcuAnswer([dato(2225, d, 40.1, 40.1), dato(9800, d, 6.4, 6.4)]);
+      if (d === "2026-11-28" || d === "2026-11-29") return bcuAnswer([dato(9800, d, 6.401, 6.401)]);
+      return bcuAnswer([]);
+    },
+    () => assert.fail("not asked"),
+  );
+  try {
+    const both = createDirectClient({ pairs: ["USD/UYU", "UI/UYU"] });
+    const o = await both.official("2026-11-29");
+    assert.equal(o.day, "2026-11-27");
+    assert.deepEqual(o.perLocal.USD, { buy: 40.1, sell: 40.1 });
+    assert.deepEqual(o.perLocal.UI, { buy: 6.4, sell: 6.4 });
+    // the unit alone: its own day, weekends too
+    assert.equal((await createDirectClient({ pairs: ["UI/UYU"] }).official("2026-11-29")).day, "2026-11-29");
+  } finally {
+    restore();
+  }
+});

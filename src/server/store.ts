@@ -1,4 +1,4 @@
-import { BCU_QUOTE } from "../rates/bcu.ts";
+import { BCU_DAILY_UNITS, BCU_QUOTE } from "../rates/bcu.ts";
 import { officialCross, type Spread } from "../rates/convert.ts";
 import type { BcuReading } from "../rates/bcu.ts";
 import type { Sql } from "./sql.ts";
@@ -141,11 +141,22 @@ export async function keepOfficial(sql: Sql, readings: readonly BcuReading[]): P
   return rows.length;
 }
 
-/** The bank's last reading on or before `day`, or nothing. */
+/**
+ * The bank's working day on or before `day`: the newest with the dollar; else, on a server that keeps no dollar, the
+ * newest with any currency; else (units alone) the newest. Not simply the newest row: the bank publishes its units
+ * (`BCU_DAILY_UNITS`) on weekends too, and a currency added with its past may reach a day the others haven't been read
+ * on yet, and neither is a day to answer the rest with.
+ */
+const WORKING_DAY = `coalesce(
+  (select max(day) from {official} where iso = 'USD' and day <= ?),
+  (select max(day) from {official} where iso not in (${[...BCU_DAILY_UNITS].map((u) => `'${u}'`).join(", ")}) and day <= ?),
+  (select max(day) from {official} where day <= ?))`;
+
+/** The bank's last working day's reading on or before `day` (`WORKING_DAY`), or nothing. */
 export async function officialOn(sql: Sql, day: string): Promise<OfficialDay | null> {
   const rows = await sql.all<{ day: string; iso: string; buy: number; sell: number; usd: number | null }>(
-    `select day, iso, buy, sell, usd from {official} where day = (select max(day) from {official} where day <= ?)`,
-    [day],
+    `select day, iso, buy, sell, usd from {official} where day = ${WORKING_DAY}`,
+    [day, day, day],
   );
   if (!rows.length) return null;
   const out: OfficialDay = { day: rows[0]!.day, perLocal: { [BCU_QUOTE]: { buy: 1, sell: 1 } }, published: {} };
@@ -294,6 +305,6 @@ export async function runs(sql: Sql, limit = 20): Promise<Run[]> {
 
 /** The newest day the bank has, for the status line. */
 export async function freshest(sql: Sql): Promise<{ official: string | null }> {
-  const [o] = await sql.all<{ day: string | null }>(`select max(day) as day from {official}`);
+  const [o] = await sql.all<{ day: string | null }>(`select ${WORKING_DAY} as day`, ["9999-12-31", "9999-12-31", "9999-12-31"]);
   return { official: o?.day ?? null };
 }

@@ -347,4 +347,14 @@ final class RatesClientTests: XCTestCase {
         XCTAssertEqual(days, [])
         XCTAssertEqual(asked.count, 8, "September once more, October still remembered")
     }
+
+    func testTheBanksUnitsAloneAreNoWorkingDay() {
+        let one = Spread(buy: 6.4, sell: 6.4)
+        let saturday = Direct.Reading(day: "2026-11-28", perLocal: ["UYU": Spread(buy: 1, sell: 1), "UI": one], published: [:])
+        let friday = Direct.Reading(day: "2026-11-27", perLocal: ["UYU": Spread(buy: 1, sell: 1), "UI": one, "USD": Spread(buy: 40.1, sell: 40.1)], published: [:])
+        XCTAssertFalse(Direct.isWorking(saturday, ["USD", "UYU", "UI"]))
+        XCTAssertTrue(Direct.isWorking(friday, ["USD", "UYU", "UI"]))
+        XCTAssertTrue(Direct.isWorking(saturday, ["UI", "UYU"]), "the unit alone: its own day")
+        XCTAssertEqual(Direct.bcuCodes["UI"], 9800)
+    }
 }

@@ -9,7 +9,7 @@
  * newest release's for a day this version's lacks (`floating`). What it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies
  * are the ones it is given, not a panel's.
  */
-import { BCU_CURRENCIES, BCU_PAGE, BCU_QUOTE, bcuBetween, bcuCode, bcuOn, type BcuReading } from "./rates/bcu.ts";
+import { BCU_CURRENCIES, BCU_PAGE, BCU_QUOTE, bcuBetween, bcuCode, bcuOn, isWorkingReading, type BcuReading } from "./rates/bcu.ts";
 import { marketCross, officialCross } from "./rates/convert.ts";
 import { PAST_MARKET_FROM, marketCredit, marketTable, pastMarketTable, type MarketTable } from "./rates/market.ts";
 import { currencyName, currencyPlaces, currencySymbol } from "./rates/money.ts";
@@ -45,11 +45,11 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
   const quoted: CurrencySpec[] = isos.map((iso) => ({ iso, bcu: bcuCode(iso) })).filter((c) => c.bcu > 0);
   const specs = (list: readonly string[]) => list.map((iso) => ({ iso, bcu: bcuCode(iso) })).filter((c) => c.bcu > 0);
 
-  /** The bank's last reading on or before `day`, walking back a week at most (weekends, bank holidays). */
+  /** The bank's last working day's reading on or before `day`, walking back a week at most (weekends, bank holidays: a day with the units alone is not one, `isWorkingReading`). */
   async function reading(day: string, wanted: CurrencySpec[] = quoted): Promise<BcuReading> {
     for (let back = 0; back < 7; back += 1) {
       const r = await bcuOn(shift(day, -back), wanted).catch(() => null);
-      if (r) return r;
+      if (r && isWorkingReading(r, wanted)) return r;
     }
     throw new RatesError(502, "the BCU published nothing in the week before that day");
   }

@@ -62,7 +62,7 @@ No API keys and no accounts: both sources are free and open. It brings no databa
 
 ## Why two sources
 
-They answer two questions. The **official** rate is what an invoice, a tax return or any figure that has to agree with somebody outside is read against: the BCU publishes it once a working day, buying and selling, and nothing on a bank holiday. The **market** rate is what the rest of the world uses while the official one holds all day: one number for every currency, every day.
+They answer two questions. The **official** rate is what an invoice, a tax return or any figure that has to agree with somebody outside is read against: the BCU publishes it once a working day, buying and selling, and nothing on a bank holiday. Its units of account (the Unidad Indexada, `UI`; the Unidad Previsional and the Unidad Reajustable) it publishes every calendar day: a pair like `UI/UYU` has weekends in its history, while the official answer for a day is always the bank's last working day, for the units as for the currencies. The **market** rate is what the rest of the world uses while the official one holds all day: one number for every currency, every day.
 
 Neither replaces the other, and they are never averaged: an average of an official rate and a market one is a figure that is true nowhere.
 
@@ -367,6 +367,8 @@ A pair's history is answered from memory once the index by currency and day is b
 ### Upgrading
 
 An upgrade migrates on its first request. From 1.7.1 there is nothing to migrate, so that request writes nothing.
+
+**2.1** takes the Unidad Indexada: the API and the panel accept `UI` as a currency (and a pair `UI/UYU`), and the official answer for a day is the bank's last working day, the newest with the dollar, so a unit read on a Saturday, or a currency added with its past up to a day the others weren't read on yet, no longer leaves that day with the rest missing. The Swift and Kotlin clients read the units too.
 
 **From 1.x to 2.0**, the market leaves the server ([why](#the-market)):
 
