@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.github.guillecura"
-version = "1.8.2"
+version = "2.0.0"
 
 repositories { mavenCentral() }
 
