@@ -194,7 +194,9 @@ both("the admin API: behind the token, and the panel's rules", async (setup) => 
   assert.deepEqual(all.catalog.filter((c: any) => ["UI", "UP", "UR"].includes(c.iso)).map((c: any) => c.label),
     ["UI · Unidad Indexada · Uruguay", "UP · Unidad Previsional · Uruguay", "UR · Unidad Reajustable · Uruguay"],
     "the bank's units of account are offered, so a panel built on the catalogue can keep them");
-  assert.ok(all.catalog.some((c: any) => c.iso === "GGP") && all.catalog.some((c: any) => c.iso === "CNH"), "every currency locale-atlas has");
+  assert.ok(all.catalog.some((c: any) => c.iso === "GGP") && all.catalog.some((c: any) => c.iso === "CNH"), "the market's own codes too");
+  assert.deepEqual(all.catalog.filter((c: any) => ["UYI", "UYW", "CLF", "XAU", "UVA"].includes(c.iso)), [],
+    "not the funds (UYI and UYW are named like UI and UP), the metals or another country's units: nothing quotes them");
   assert.ok(!(await get("/api/pairs")).body.pairs.some((p: any) => p.pair === "EUR/USD"), "a retired pair is not public");
 });
 

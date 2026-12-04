@@ -14,7 +14,7 @@
  *
  * - `CURRENCIES`: every currency locale-atlas has (ISO 4217's in use, the market's own, the units of account, the
  *   bank's UI, UP and UR among them, and the withdrawn codes the market still quotes), a line each: its code, its mark,
- *   its places and its region, separated by tabs.
+ *   its places, its region and its kind, separated by tabs.
  * - `NAMES`: each of locale-atlas's languages, a line per currency: its code and its name. English names every one;
  *   any other language keeps only the names that differ from English's, which is what a lookup falls back to.
  *
@@ -22,7 +22,9 @@
  * local `$`, and every other currency's international one (`US$`, `R$`, `AR$`, `€`), which is how Uruguay writes them
  * beside the peso. A kept currency's own mark (the panel's) still wins over it. The places are ISO 4217's minor units,
  * and 2 where it gives none (`UR`, `XAU`, `XDR`). The region is the one whose flag stands for the currency, else the
- * only place it is used (`UI` → `UY`), and empty for several places' or none's: the admin catalogue names it.
+ * only place it is used (`UI` → `UY`), and empty for several places' or none's: the admin catalogue names it. The kind is
+ * locale-atlas's (`national`, `fund`, `metal`, `unit-of-account`…): the catalogue leaves out the kinds no source here
+ * quotes (`everyCurrency`). The clients read the first four fields and leave the rest.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -61,7 +63,7 @@ export async function tables(): Promise<Tables> {
   const lines = all.map((c) => {
     const mark = field(c.code === HOME ? c.symbols.local : c.symbols.international, `${c.code}'s mark`);
     const region = c.flagRegion ?? (c.countries.length === 1 ? c.countries[0]! : "");
-    return [c.code, mark, String(c.minorUnits ?? 2), region].join("\t");
+    return [c.code, mark, String(c.minorUnits ?? 2), region, field(c.kind, `${c.code}'s kind`)].join("\t");
   });
   const en = await names("en");
   const named: Record<string, string> = {};
@@ -104,7 +106,7 @@ export const ATLAS_VERSION = ${JSON.stringify(t.version)};
 /** The languages currencies are named in, as locale-atlas tags them. */
 export const ATLAS_LANGUAGES: readonly string[] = ${JSON.stringify(t.languages)};
 
-/** Every currency, a line each: its code, its mark, its places and its region, separated by tabs. */
+/** Every currency, a line each: its code, its mark, its places, its region and its kind, separated by tabs. */
 export const ATLAS_CURRENCIES = ${JSON.stringify(t.currencies)};
 
 /** Each language's names, a line per currency: its code and its name. English names every one; the rest, where they differ. */
@@ -124,7 +126,7 @@ enum Atlas {
     static let version = ${literal(t.version, false)}
     /// The languages currencies are named in, as locale-atlas tags them.
     static let languages: [String] = [${t.languages.map((l) => literal(l, false)).join(", ")}]
-    /// Every currency, a line each: its code, its mark, its places and its region, separated by tabs.
+    /// Every currency, a line each: its code, its mark, its places, its region and its kind, separated by tabs.
     static let currencies: String = ${literal(t.currencies, false)}
     /// Each language's names, a line per currency: its code and its name. English names every one; the rest, where they differ.
     static let names: [String: String] = [
@@ -149,7 +151,7 @@ internal object Atlas {
     /** The languages currencies are named in, as locale-atlas tags them. */
     val LANGUAGES: List<String> = listOf(${t.languages.map((l) => literal(l, true)).join(", ")})
 
-    /** Every currency, a line each: its code, its mark, its places and its region, separated by tabs. */
+    /** Every currency, a line each: its code, its mark, its places, its region and its kind, separated by tabs. */
     const val CURRENCIES = ${literal(t.currencies, true)}
 
     /** Each language's names, a line per currency: its code and its name. English names every one; the rest, where they differ. */

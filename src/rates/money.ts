@@ -31,6 +31,7 @@
  * that have already said which currency they are talking about.
  */
 import { ATLAS_CURRENCIES, ATLAS_LANGUAGES, ATLAS_NAMES } from "./atlas.ts";
+import { BCU_DAILY_UNITS } from "./bcu.ts";
 
 /** A table of `atlas.ts`: a line per entry, its fields separated by tabs. */
 const lines = (text: string): string[][] => (text ? text.split("\n").map((line) => line.split("\t")) : []);
@@ -39,12 +40,17 @@ interface Row {
   symbol: string;
   places: number;
   region: string;
+  /** locale-atlas's: `national`, `supranational`, `fund`, `metal`, `offshore`, `local-issue`, `unit-of-account`, `historic`. */
+  kind: string;
 }
 
 let ROWS: Map<string, Row> | null = null;
 const rows = () =>
   (ROWS ??= new Map(
-    lines(ATLAS_CURRENCIES).map(([iso = "", symbol = "", places = "2", region = ""]) => [iso, { symbol, places: Number(places), region }]),
+    lines(ATLAS_CURRENCIES).map(([iso = "", symbol = "", places = "2", region = "", kind = ""]) => [
+      iso,
+      { symbol, places: Number(places), region, kind },
+    ]),
   ));
 
 const NAMED = new Map<string, Map<string, string>>();
@@ -114,7 +120,8 @@ export function currencyName(iso: string, locale: string): string {
 
 /**
  * How many places it is written with: ISO 4217's, none for the yen, three for the
- * dinar; two where it says none (gold, the IMF's drawing rights, the Unidad
+ * dinar; the bank's units their own (none for the Unidad Indexada, four for the
+ * Previsional); two where there are none (gold, the IMF's drawing rights, the Unidad
  * Reajustable).
  */
 export function currencyPlaces(iso: string): number {
@@ -140,8 +147,8 @@ export function isKnownCurrency(iso: string): boolean {
  *
  * For a code locale-atlas does not have, its first two letters, which for an ISO
  * code are its country's; except for the codes that start with X, the standard's way
- * of saying "this is not a country's money". CLDR answers `XA` with
- * "Pseudo-Accents", which is a locale it keeps for testing.
+ * of saying "this is not a country's money". `Intl` answers `XA` with
+ * "Pseudo-Accents", a locale kept for testing.
  */
 export function currencyCountry(iso: string, locale: string): string {
   const region = rows().get(iso.toUpperCase())?.region ?? (iso.startsWith("X") ? "" : iso.slice(0, 2));
@@ -159,7 +166,13 @@ export function currencyCountry(iso: string, locale: string): string {
 }
 
 /**
- * Every currency the package knows, for picking one off a list.
+ * Every currency that can be kept, for picking one off a list.
+ *
+ * Every one the package knows (`isKnownCurrency`) but the kinds neither the bank
+ * nor the market quotes: the funds (`UYI`, `CLF`), the metals (`XAU`) and another
+ * country's units of account (`UVA`). A currency picked from those would never get a
+ * rate, and `UYI` and `UYW`, named like the bank's `UI` and `UP`, would sit beside
+ * them. The bank's own units are in.
  *
  * The point of the list is that nobody has to know the code. Somebody adding the
  * Argentine peso knows the word "Argentina" and not that it is `ARS`, so each one
@@ -175,7 +188,7 @@ export function currencyCountry(iso: string, locale: string): string {
 export function everyCurrency(
   locale: string,
 ): { iso: string; name: string; country: string; label: string }[] {
-  return [...rows().keys()].map((iso) => {
+  return [...rows()].filter(([iso, row]) => KEPT.has(row.kind) || BCU_DAILY_UNITS.has(iso)).map(([iso]) => {
     const name = currencyName(iso, locale);
     const country = currencyCountry(iso, locale);
 
@@ -188,13 +201,17 @@ export function everyCurrency(
   });
 }
 
+/** The kinds of currency `everyCurrency` lists, the bank's units of account aside. */
+const KEPT = new Set(["national", "historic", "offshore", "supranational", "local-issue"]);
+
 /**
  * A price, written so it says which currency it is.
  *
  * The code and not the symbol, for the reason above, and the currency's own places
  * (`currencyPlaces`). `Intl` puts the code where the locale puts it and groups and
  * rounds the way the locale does, which is the whole point of not doing this by hand;
- * a code it does not take (`UI`) goes in front of the figure.
+ * a code it does not take (`UI`) goes in front of the figure, grouped and pointed the
+ * same way (`UP 1,5000` in Spanish, not `UP 1.5000`).
  */
 export function money(amount: number, iso: string, locale: string): string {
   const places = currencyPlaces(iso);
@@ -208,7 +225,11 @@ export function money(amount: number, iso: string, locale: string): string {
       maximumFractionDigits: places,
     }).format(amount);
   } catch {
-    return `${iso} ${amount.toFixed(places)}`;
+    try {
+      return `${iso} ${new Intl.NumberFormat(locale, { minimumFractionDigits: places, maximumFractionDigits: places }).format(amount)}`;
+    } catch {
+      return `${iso} ${amount.toFixed(places)}`;
+    }
   }
 }
 

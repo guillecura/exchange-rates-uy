@@ -40,7 +40,20 @@ test("the copy answers as locale-atlas does: its languages matched its way, its 
     assert.equal(currencySymbol(c.code), c.code === "UYU" ? c.symbols.local : c.symbols.international, c.code);
     assert.equal(currencyPlaces(c.code), c.minorUnits ?? 2, c.code);
   }
-  assert.deepEqual(everyCurrency("en").map((c) => c.iso), all.map((c) => c.code));
+  const unquoted = new Set(["fund", "metal", "unit-of-account"]);
+  assert.deepEqual(
+    everyCurrency("en").map((c) => c.iso),
+    all.filter((c) => !unquoted.has(c.kind) || ["UI", "UP", "UR"].includes(c.code)).map((c) => c.code),
+    "every currency but the kinds no source here quotes, the bank's units of account kept",
+  );
+});
+
+test("the list to pick from leaves out what neither the bank nor the market quotes, and the funds named like the bank's units", () => {
+  const listed = new Set(everyCurrency("es").map((c) => c.iso));
+  for (const iso of ["UYU", "USD", "UI", "UP", "UR", "CNH", "GGP", "HRK", "EUR", "XDR"]) assert.ok(listed.has(iso), iso);
+  for (const iso of ["UYI", "UYW", "CLF", "XAU", "XAG", "UVA", "UTM", "UFV"]) assert.ok(!listed.has(iso), iso);
+  assert.equal(currencyName("UYI", "es"), "Unidad Indexada", "still known, and named like the bank's UI");
+  assert.equal(isKnownCurrency("UYI"), true);
 });
 
 test("names in ten languages, the nearest for another, English for the rest; the peso's $ and the others' international marks", () => {
@@ -75,6 +88,9 @@ test("names in ten languages, the nearest for another, English for the rest; the
   assert.equal(plain(money(1234.5, "UYU", "es-UY")), "UYU 1.234,50");
   assert.equal(plain(money(1234.5, "COP", "en")), "COP 1,234.50", "ISO's places, on every platform alike");
   assert.equal(money(1000, "UI", "es"), "UI 1000");
+  assert.equal(plain(money(1.5, "UP", "es-UY")), "UP 1,5000", "a code Intl does not take, pointed as the locale points");
+  assert.equal(plain(money(1234567.5, "UI", "es-UY")), "UI 1.234.568", "and grouped");
+  assert.equal(plain(money(1234.5, "UR", "en")), "UR 1,234.50");
   assert.equal(plain(marked(-12, "USD", "", "en")), "US$ -12.00");
   assert.equal(plain(marked(1234.5, "USD", "U$S", "es")), "U$S 1234,50");
 });

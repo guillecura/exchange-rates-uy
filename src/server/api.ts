@@ -246,8 +246,9 @@ async function admin(req: Request, sql: Sql, opts: ApiOptions, lang: string, tod
     return json({
       currencies: kept.map((c) => ({ ...describe(c, lang), active: c.active, ownSymbol: c.symbol })),
       pairs: rated.map((r, i) => ({ ...r, active: all[i]!.active })),
-      // Every currency locale-atlas has, the bank's units of account (UI, UP, UR) among them, so a panel that offers
-      // only the catalogue can add them too.
+      // Every currency that can be kept (`everyCurrency`): the bank's units of account (UI, UP, UR) among them, so a
+      // panel that offers only the catalogue can add them too, and not the funds, metals and other countries' units that
+      // nothing quotes (UYI and UYW are named like UI and UP).
       catalog: everyCurrency(lang).filter((c) => !keptIso.has(c.iso)),
       status: { freshest: await freshest(sql), runs: await runs(sql, 12) },
     });
