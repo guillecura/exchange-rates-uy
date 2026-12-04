@@ -91,6 +91,41 @@ public struct Conversion: Codable, Equatable, Sendable {
     public let result: Double
 }
 
+/// A month of INE's IPC: the index (base October 2022 = 100) and INE's changes in percent (the month's, the year's so
+/// far, the last twelve months'), nil where INE has none.
+public struct IpcMonth: Codable, Equatable, Sendable {
+    public let month: String
+    public let index: Double
+    public let monthly: Double?
+    public let yearToDate: Double?
+    public let twelveMonths: Double?
+}
+
+/// The IPC of the month asked for (`asked`), or of the newest one when that is not out yet (`month` says which).
+public struct Ipc: Codable, Equatable, Sendable {
+    public let asked: String
+    public let month: String
+    /// The month whose index is 100.
+    public let base: String
+    public let index: Double
+    public let monthly: Double?
+    public let yearToDate: Double?
+    public let twelveMonths: Double?
+}
+
+/// An amount of one month's pesos carried to another's by the IPC: `result` is `amount` times `factor`.
+public struct Adjustment: Codable, Equatable, Sendable {
+    public let amount: Double
+    public let from: String
+    public let to: String
+    public let base: String
+    /// The index of `to` over the index of `from`.
+    public let factor: Double
+    /// The change between the two months, in percent: `(factor - 1) * 100`.
+    public let inflation: Double
+    public let result: Double
+}
+
 public enum Source: String, Sendable {
     case official, market
 }

@@ -9,7 +9,8 @@ import Foundation
 ///
 /// The market is always read by the client, with a server or without one, because ExchangeRate-API's terms let no server
 /// hand its figures on: its table for today, and the package's archive (`data/market`, CC0) for a day gone by, back to
-/// 2 March 2024. Show its credit (`market.credit`) beside its figures.
+/// 2 March 2024. Show its credit (`market.credit`) beside its figures. So is the IPC, INE's inflation (`ipc`,
+/// `ipcHistory`, `adjust`): the package's `data/ipc.json` as its newest release ships it, kept in memory.
 ///
 ///     let rates = RatesClient(baseURL: URL(string: "https://your-server/api")!, key: "…")
 ///     let alone = RatesClient(pairs: ["USD/UYU", "EUR/UYU"])
@@ -106,6 +107,25 @@ public struct RatesClient: Sendable {
         return try await call("convert", [
             "amount": String(amount), "from": from, "to": to, "date": date, "source": Source.official.rawValue, "side": side?.rawValue,
         ])
+    }
+
+    /// INE's IPC for `month` (`YYYY-MM`; the newest by default, and the newest for a month not out yet: `month` in the
+    /// answer says which): the index and INE's changes. Read by the client from the package's file, with a server too:
+    /// never asked of the server.
+    public func ipc(month: String? = nil) async throws -> Ipc {
+        try await marketReader.ipc(month: month)
+    }
+
+    /// The IPC month by month, from `from` to `to` (the newest by default, and no later), both included: the twelve
+    /// months up to `to` unless told.
+    public func ipcHistory(from: String? = nil, to: String? = nil) async throws -> [IpcMonth] {
+        try await marketReader.ipcHistory(from: from, to: to)
+    }
+
+    /// `amount` of `from`'s pesos (`YYYY-MM`) in `to`'s (the newest month by default, and no later): the amount times
+    /// the index of `to` over `from`'s. `from` after `to` is allowed (a factor below one).
+    public func adjust(_ amount: Double, from: String, to: String? = nil) async throws -> Adjustment {
+        try await marketReader.adjust(amount, from: from, to: to)
     }
 
     func call<T: Decodable>(_ path: String, _ query: [String: String?]) async throws -> T {

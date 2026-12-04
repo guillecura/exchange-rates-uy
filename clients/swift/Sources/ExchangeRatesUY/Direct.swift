@@ -13,14 +13,16 @@ struct Direct: Sendable {
     let isos: [String]
     let session: URLSession
     let archive: Archive
+    let ipcs: IpcReader
 
-    /// `now` is the clock the archive's months are kept by (a test's; the system's otherwise).
+    /// `now` is the clock the archive's months and the IPC's file are kept by (a test's; the system's otherwise).
     init(pairs: [String], currencies: [String], session: URLSession, now: @escaping @Sendable () -> Date = { Date() }) {
         self.pairs = pairs.compactMap { Direct.sides($0) }
         var seen = Set<String>()
         isos = (self.pairs.flatMap { [$0.base, $0.quote] } + currencies.map { $0.uppercased() }).filter { seen.insert($0).inserted }
         self.session = session
         archive = Archive(now: now)
+        ipcs = IpcReader(now: now)
     }
 
     // MARK: The sources
