@@ -6,11 +6,13 @@
  * The market is always read here, with a server or without one (`marketReader`): ExchangeRate-API's terms let no
  * server hand its figures on, so whoever shows them reads them. Its past days come from the package's own archive
  * (`pastMarketTable`, back to 2 March 2024), a month per request and kept in memory: this version's copy first, and the
- * newest release's for a day this version's lacks (`floating`). What it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies
+ * newest release's for a day this version's lacks (`floating`). The IPC is read here too, either way (`ipcReader`): INE's
+ * series as the package's newest release ships it (`data/ipc.json`), never asked of a server. What it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies
  * are the ones it is given, not a panel's.
  */
 import { BCU_CURRENCIES, BCU_PAGE, BCU_QUOTE, bcuBetween, bcuCode, bcuOn, isWorkingReading, type BcuReading } from "./rates/bcu.ts";
 import { marketCross, officialCross } from "./rates/convert.ts";
+import { adjustBy, ipcBetween, ipcFile, ipcOn, shiftMonth, type IpcFile } from "./rates/ipc.ts";
 import { PAST_MARKET_FROM, marketCredit, marketTable, pastMarketTable, type MarketTable } from "./rates/market.ts";
 import { montevideoNow, stamp } from "./rates/time.ts";
 import type { CurrencySpec } from "./rates/types.ts";
@@ -64,6 +66,7 @@ export function createDirectClient(o: DirectOptions = {}): RatesClient {
   return {
     official,
     market,
+    ...ipcReader(),
 
     async pairs(date) {
       const [o, m] = await Promise.all([official(date).catch(() => null), market(date).catch(() => null)]);
@@ -191,6 +194,34 @@ export function marketReader(fetcher: typeof fetch = (...a) => fetch(...a)): Mar
         if (t && rate !== null && !out.has(t.day)) out.set(t.day, { day: t.day, buy: rate, sell: rate, source: t.source ?? "live" });
       }
       return [...out.values()].sort((x, y) => x.day.localeCompare(y.day));
+    },
+  };
+}
+
+/** The IPC as both clients read it: `data/ipc.json`, the newest release's, kept in memory (`ipcFile`). */
+export type IpcReader = Pick<RatesClient, "ipc" | "ipcHistory" | "adjust">;
+
+/** Reads the IPC itself, with a server too (a server keeps none): `fetcher` is the client's own, the global one otherwise. */
+export function ipcReader(fetcher: typeof fetch = (...a) => fetch(...a)): IpcReader {
+  /** The file every answer of one call comes from. */
+  const file = async (): Promise<IpcFile> => {
+    const read = await ipcFile(fetcher);
+    if (typeof read !== "object") throw new RatesError(502, read === "absent" ? "no IPC file is published where it is read" : "the IPC file could not be read");
+    return read;
+  };
+  return {
+    async ipc(month) {
+      const f = await file();
+      return { asked: month ?? f.to, base: f.base, ...ipcOn(f, month) };
+    },
+    async ipcHistory(opts = {}) {
+      const f = await file();
+      const to = ipcOn(f, opts.to).month;
+      const from = opts.from ?? (shiftMonth(to, -11) < f.from ? f.from : shiftMonth(to, -11));
+      return ipcBetween(f, from, to);
+    },
+    async adjust({ amount, from, to }) {
+      return adjustBy(await file(), amount, from, to);
     },
   };
 }

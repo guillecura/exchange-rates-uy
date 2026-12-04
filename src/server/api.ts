@@ -1,5 +1,6 @@
 import { BCU_PAGE, BCU_QUOTE, bcuCode } from "../rates/bcu.ts";
 import { officialCross } from "../rates/convert.ts";
+import { IPC_FROM, floatingIpcUrls, ipcUrls } from "../rates/ipc.ts";
 import { MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls } from "../rates/market.ts";
 import { currencyName, currencyPlaces, currencySymbol, everyCurrency, isKnownCurrency } from "../rates/money.ts";
 import { backfill, localTime, readOfficial, type Schedule } from "./read.ts";
@@ -142,6 +143,12 @@ export const MARKET_ELSEWHERE = {
   credit: MARKET_CREDIT,
   past: { from: PAST_MARKET_FROM, month: archiveUrls("YYYY-MM")[0] },
 } as const;
+/** Where a client reads the IPC, which this server keeps none of: the package's file, the newest release's first. */
+export const IPC_ELSEWHERE = {
+  file: ipcUrls()[0],
+  floating: floatingIpcUrls()[0],
+  from: IPC_FROM,
+} as const;
 const MARKET_GONE = "the market is not answered here: read it with the client (see the index's `market`)";
 
 export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promise<Response | null> {
@@ -175,6 +182,7 @@ export async function handleApi(req: Request, sql: Sql, opts: ApiOptions): Promi
         endpoints: ["currencies", "pairs", "pairs/USD-UYU/history", "official", "convert", "status"].map((e) => `${opts.base}/${e}`),
         credits: { official: BCU_PAGE },
         market: MARKET_ELSEWHERE,
+        ipc: IPC_ELSEWHERE,
       }, 200, cache);
 
     case "/currencies":

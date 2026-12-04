@@ -36,3 +36,13 @@ export interface CurrencySpec {
   /** The number the central bank calls it by, or zero where it does not quote it. */
   bcu: number;
 }
+
+/** What a call that failed says: the status, and the server's own words (or the reader's, for what a client reads itself). */
+export class RatesError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = "RatesError";
+  }
+}

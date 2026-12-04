@@ -6,6 +6,7 @@ import { ISO_DAY_INDEXES } from "../src/server/sql.ts";
 import { currencySeries, history, metaGet } from "../src/server/store.ts";
 import { indexWhenSmall } from "../src/server/read.ts";
 import { BCU_PAGE } from "../src/rates/bcu.ts";
+import { VERSION, floatingIpcUrls, ipcUrls } from "../src/index.ts";
 import { openSqlite } from "../src/sqlite.ts";
 import { pgSql, postgresJsSql } from "../src/postgres.ts";
 import { lambdaHandler } from "../src/lambda.ts";
@@ -136,6 +137,9 @@ both("the market is not answered here: /market, a market convert and a market hi
     assert.equal(index.market.past.from, "2024-03-02");
     assert.match(index.market.past.month, /\/data\/market\/YYYY-MM\.json$/);
     assert.equal(index.market.credit.label, "Rates By Exchange Rate API");
+    assert.deepEqual(index.ipc, { file: ipcUrls()[0], floating: floatingIpcUrls()[0], from: "1937-07" }, "and where to read the IPC, which it keeps none of");
+    assert.equal(index.ipc.file, `https://cdn.jsdelivr.net/npm/exchange-rates-uy@${VERSION}/data/ipc.json`);
+    assert.equal(index.ipc.floating, "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/ipc.json");
     assert.equal(restore.market.asked, 0, "and never read by the server");
   } finally {
     restore();

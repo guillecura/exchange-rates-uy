@@ -18,6 +18,12 @@
  * it; the clients do). Neither replaces the other
  * and that is why they are two readings and not an average: an average of an
  * official rate and a market one is a figure that is true nowhere.
+ *
+ * ## And the IPC
+ *
+ * INE's consumer price index (`ipc.ts`), Uruguay's official inflation, month by month since July 1937: the package
+ * ships it (`data/ipc.json`) and every client reads the newest release's copy, with the arithmetic that carries an
+ * amount from one month to another.
  */
 
 export * from "./rates/types.ts";
@@ -40,5 +46,9 @@ export {
   MARKET_CREDIT, PAST_MARKET_CREDIT, PAST_MARKET_FROM, archiveUrls, fetchMarket, floatingArchiveUrls, forgetArchive, marketCredit, marketPairs,
   marketTable, pastMarketTable, plausibleTable, type MarketMonth, type MarketSource, type MarketTable, type PastMarketOptions,
 } from "./rates/market.ts";
+export {
+  IPC_FROM, adjustBy, floatingIpcUrls, forgetIpc, ipcBetween, ipcDue, ipcFactor, ipcFile, ipcOn, ipcUrls, plausibleIpc,
+  type Adjustment, type Ipc, type IpcEntry, type IpcFile, type IpcMonth, type IpcRead,
+} from "./rates/ipc.ts";
 /** This package's version: the market's archive is read as this version shipped it. */
 export { VERSION } from "./version.ts";

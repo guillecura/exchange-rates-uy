@@ -10,6 +10,9 @@
  *   The market is read by the client either way: ExchangeRate-API's table of today (its terms let no server hand it
  *   on) and the package's archive (`data/market`, CC0) for a day gone by. Show its credit beside its figures.
  *
+ *   So is the IPC, INE's inflation (`ipc`, `ipcHistory`, `adjust`): `data/ipc.json` as the package's newest release
+ *   ships it, kept in memory.
+ *
  *   import { createRatesClient } from "exchange-rates-uy/client";
  *   const rates = createRatesClient({ baseUrl: "https://your-server/api", key: Deno.env.get("RATES_API_KEY") });
  *   const alone = createRatesClient({ pairs: ["USD/UYU", "EUR/UYU"] });   // no server
@@ -18,9 +21,13 @@
  *
  * Deno can take it straight from the repository: `https://raw.githubusercontent.com/guillecura/exchange-rates-uy/<tag>/src/client.ts`.
  */
-import { createDirectClient, marketReader, type DirectOptions } from "./direct.ts";
+import { createDirectClient, ipcReader, marketReader, type DirectOptions } from "./direct.ts";
 import { marketCross } from "./rates/convert.ts";
+import type { Adjustment, Ipc, IpcMonth } from "./rates/ipc.ts";
 import { montevideoNow, stamp } from "./rates/time.ts";
+import { RatesError } from "./rates/types.ts";
+
+export type { Adjustment, Ipc, IpcMonth };
 
 export interface Spread {
   buy: number;
@@ -90,14 +97,7 @@ export interface ServerOptions {
 }
 
 /** What a call that failed says: the status, and the server's own words. */
-export class RatesError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-    this.name = "RatesError";
-  }
-}
+export { RatesError };
 
 export type RatesClientOptions = ServerOptions | DirectOptions;
 
@@ -117,6 +117,12 @@ export interface RatesClient {
   convert(opts: { amount: number; from: string; to: string; date?: string; source?: "official" | "market"; side?: "buy" | "sell" | "mid" }): Promise<Conversion>;
   /** The newest day of each source. */
   status(): Promise<{ freshest: { official: string | null; market: string | null } }>;
+  /** The IPC (INE's inflation) of `month` (`YYYY-MM`; the newest by default, and the newest for a month not out yet), read by the client itself. */
+  ipc(month?: string): Promise<Ipc>;
+  /** The IPC month by month, from `from` to `to` (the newest by default), both included: the 12 months up to `to` unless told. */
+  ipcHistory(opts?: { from?: string; to?: string }): Promise<IpcMonth[]>;
+  /** An amount of `from`'s pesos in `to`'s (the newest month by default), carried by the IPC. */
+  adjust(opts: { amount: number; from: string; to?: string }): Promise<Adjustment>;
 }
 
 export interface HistoryDay {
@@ -157,6 +163,8 @@ function serverClient(o: ServerOptions): RatesClient {
   return {
     official: (date) => call<Official>("/official", { date: day(date) }),
     market,
+    // The IPC too: the package's file, never the server's.
+    ...ipcReader(o.fetch),
     async pairs(date) {
       const [kept, m] = await Promise.all([
         call<{ date: string; pairs: Omit<PairRate, "market">[] }>("/pairs", { date: day(date) }).then((r) => r.pairs),
