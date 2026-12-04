@@ -106,6 +106,32 @@ export function bcuCode(iso: string): number {
 
 const BCU_URL = "https://cotizaciones.bcu.gub.uy/wscotizaciones/servlet/awsbcucotizaciones";
 
+const BCU_LAST_CLOSE_URL = "https://cotizaciones.bcu.gub.uy/wscotizaciones/servlet/awsultimocierre";
+
+/**
+ * The last day the bank closed its market and published (its `wsultimocierre`), or null when it doesn't say. A small
+ * question with a date for an answer: the server asks it between its slots before reading the bank's rates again.
+ */
+export async function bcuLastClose(): Promise<string | null> {
+  const envelope =
+    `<?xml version="1.0" encoding="utf-8"?>` +
+    `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:cot="Cotiza">` +
+    `<soapenv:Body><cot:wsultimocierre.Execute/></soapenv:Body></soapenv:Envelope>`;
+  try {
+    const answer = await fetch(BCU_LAST_CLOSE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/xml;charset=UTF-8", SOAPAction: '""' },
+      body: envelope,
+      signal: AbortSignal.timeout(PATIENCE),
+    });
+    if (!answer.ok) return null;
+    const day = tag(await answer.text(), "Fecha");
+    return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Where a person reads the same rates on the bank's own site. */
 export const BCU_PAGE =
   "https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx";

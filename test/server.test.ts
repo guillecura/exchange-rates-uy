@@ -200,6 +200,41 @@ both("a slot that failed is read again each quarter hour until the bank's owed d
   }
 });
 
+both("on a holiday the quarter hours ask the bank's last close and read nothing until it has a new day", async (setup) => {
+  const { app, sql } = await setup();
+  let bcuCalls = 0;
+  let closeCalls = 0;
+  let closed = "2026-12-24";
+  const restore = fakeFetch(
+    () => {
+      bcuCalls += 1;
+      const days = [dato(2225, "2026-12-23", 41.0, 41.0), dato(2225, "2026-12-24", 41.2, 41.2)];
+      return bcuAnswer(closed > "2026-12-24" ? [...days, dato(2225, closed, 41.3, 41.3)] : days);
+    },
+    () => marketAnswer({ UYU: 40.5 }),
+    () => null,
+    () => { closeCalls += 1; return closed; },
+  );
+  try {
+    // Friday 25 Dec 2026, Christmas: the 18 o'clock slot reads, and the bank's newest day is the 24th.
+    assert.deepEqual(await app.tick(new Date("2026-12-25T21:00:00Z")), ["official:18"]);
+    // The 25th is owed and never comes: each quarter hour asks the last close, which is the 24th, and reads nothing.
+    assert.deepEqual(await app.tick(new Date("2026-12-25T21:15:00Z")), []);
+    assert.deepEqual(await app.tick(new Date("2026-12-26T15:00:00Z")), [], "Saturday");
+    assert.deepEqual(await app.tick(new Date("2026-12-28T12:00:00Z")), [], "Monday 9:00");
+    assert.equal(bcuCalls, 1);
+    assert.equal(closeCalls, 3);
+    // Monday's close, published late: the next quarter hour reads it.
+    closed = "2026-12-28";
+    assert.deepEqual(await app.tick(new Date("2026-12-28T21:15:00Z")), ["official:18"], "Monday's 18 o'clock slot");
+    assert.deepEqual(await app.tick(new Date("2026-12-28T21:30:00Z")), [], "kept by the slot: nothing owed");
+    assert.equal(bcuCalls, 2);
+    sql.close();
+  } finally {
+    restore();
+  }
+});
+
 both("the admin API: behind the token, and the panel's rules", async (setup) => {
   const { admin, get } = await setup();
   assert.equal((await admin(undefined, "wrong")).status, 401);

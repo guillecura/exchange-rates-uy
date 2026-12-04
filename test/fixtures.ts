@@ -24,12 +24,25 @@ export const pastAnswer = (_day: string, rates: Record<string, number>): Record<
  * Replaces `fetch` for the test: the BCU's SOAP, the market's JSON, and the archive's months (each day from `past`,
  * none unless it answers), each from a function. The archive's months read before are forgotten.
  */
-export function fakeFetch(bcu: (body: string) => string, market: () => unknown, past: (day: string) => Record<string, number> | null = () => null): () => void {
+export function fakeFetch(
+  bcu: (body: string) => string,
+  market: () => unknown,
+  past: (day: string) => Record<string, number> | null = () => null,
+  lastClose: (() => string | null) | null = null,
+): () => void {
   forgetArchive();
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.includes("bcu.gub.uy")) return new Response(bcu(String(init?.body ?? "")), { headers: { "Content-Type": "text/xml" } });
+    const body = String(init?.body ?? "");
+    // The bank's last close: its date, or, without one given, an error (the server then reads the rates anyway).
+    if (url.includes("bcu.gub.uy") && body.includes("wsultimocierre")) {
+      const day = lastClose?.();
+      return day
+        ? new Response(`<Envelope><Body><Salida xmlns="Cotiza"><Fecha>${day}</Fecha></Salida></Body></Envelope>`, { headers: { "Content-Type": "text/xml" } })
+        : new Response("", { status: 500 });
+    }
+    if (url.includes("bcu.gub.uy")) return new Response(bcu(body), { headers: { "Content-Type": "text/xml" } });
     if (url.includes("er-api.com")) return Response.json(market());
     const month = /\/data\/market\/(\d{4}-\d{2})\.json$/.exec(url)?.[1];
     if (month) {
