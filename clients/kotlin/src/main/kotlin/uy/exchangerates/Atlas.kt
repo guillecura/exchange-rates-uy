@@ -1,4 +1,4 @@
-// Made by scripts/atlas.ts from locale-atlas 1.0.0 (https://github.com/guillecura/locale-atlas, MIT, Guille Cura): never edit it by hand.
+// Made by scripts/atlas.ts from locale-atlas 1.1.0 (https://github.com/guillecura/locale-atlas, MIT, Guille Cura): never edit it by hand.
 package uy.exchangerates
 
 /**
@@ -7,7 +7,7 @@ package uy.exchangerates
  */
 internal object Atlas {
     /** The locale-atlas version these tables are copied from. */
-    const val VERSION = "1.0.0"
+    const val VERSION = "1.1.0"
 
     /** The languages currencies are named in, as locale-atlas tags them. */
     val LANGUAGES: List<String> = listOf("ar", "de", "en", "es", "fr", "it", "pt-BR", "ru", "zh-Hans", "zh-Hant")

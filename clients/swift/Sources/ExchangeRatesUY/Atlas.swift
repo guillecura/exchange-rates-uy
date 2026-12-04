@@ -1,10 +1,10 @@
-// Made by scripts/atlas.ts from locale-atlas 1.0.0 (https://github.com/guillecura/locale-atlas, MIT, Guille Cura): never edit it by hand.
+// Made by scripts/atlas.ts from locale-atlas 1.1.0 (https://github.com/guillecura/locale-atlas, MIT, Guille Cura): never edit it by hand.
 
 /// The currencies' names, marks and places, copied from locale-atlas: the same strings as the package's
 /// src/rates/atlas.ts and the Kotlin client's Atlas.kt. `Currencies` reads them.
 enum Atlas {
     /// The locale-atlas version these tables are copied from.
-    static let version = "1.0.0"
+    static let version = "1.1.0"
     /// The languages currencies are named in, as locale-atlas tags them.
     static let languages: [String] = ["ar", "de", "en", "es", "fr", "it", "pt-BR", "ru", "zh-Hans", "zh-Hant"]
     /// Every currency, a line each: its code, its mark, its places, its region and its kind, separated by tabs.
