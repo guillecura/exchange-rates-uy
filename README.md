@@ -358,7 +358,7 @@ isKnownCurrency("UI");           // true; "usd" is not (the other lookups take a
 currencyLanguage("pt-PT");       // "pt-BR": the language currencyName reads
 ```
 
-The Swift and Kotlin clients have the same five, under the same names and with the same answers (all three are asked [`test/golden.json`](test/golden.json)), synchronous and offline: they read the same copy of locale-atlas, so a formatter, a list or a widget calls them with no client, no server and no network. Where an app has a function of the same name, Swift's are `ExchangeRatesUY.currencyName` and the rest; from Java, `Money.currencyName`.
+The Swift and Kotlin clients have the same five, under the same names and with the same answers (all three are asked [`test/golden.json`](test/golden.json)), synchronous and offline: they read the same copy of locale-atlas, so a formatter, a list or a widget calls them with no client, no server and no network. Where an app has a function of the same name, Swift's are `ExchangeRatesUY.currencyName` and the rest; Kotlin's, `uy.exchangerates.currencyName`; from Java, `Money.currencyName`.
 
 ```swift
 import ExchangeRatesUY

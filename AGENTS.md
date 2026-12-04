@@ -30,7 +30,9 @@ true whenever code changes.
 - Currencies are named, marked and placed by locale-atlas's copy, never by a platform's `Intl`, `Locale` or
   `java.util.Currency`. After `npm update locale-atlas`, `node scripts/atlas.ts` copies it again; `npm test` fails when
   a copy is not package-lock.json's locale-atlas. A change to how the tables are read goes in `src/rates/money.ts` and
-  the Swift and Kotlin `Currencies` together: `test/golden.json` is what all three must answer.
+  the Swift and Kotlin `Currencies` together: `test/golden.json` is what all three must answer. Each function of
+  `exchange-rates-uy/money` that names, marks or places a currency has a public twin of the same name in the Swift and
+  Kotlin clients' `Money` files: add or change one, and the other two with it.
 
 ## Check
 
