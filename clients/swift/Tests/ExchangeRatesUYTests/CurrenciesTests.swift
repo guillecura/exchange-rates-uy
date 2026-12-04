@@ -14,15 +14,25 @@ final class CurrenciesTests: XCTestCase {
         return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
     }()
 
-    func table<T>(_ key: String, _ type: T.Type = T.self) throws -> [String: T] {
-        try XCTUnwrap(Self.golden[key] as? [String: T], key)
+    /// A table of test/golden.json as its entries, every one of them: not as a Swift dictionary, whose keys are equal
+    /// when they are canonically equivalent, so "\u{212A}WD" (a Kelvin sign) and "KWD" would be one entry and only one
+    /// of the two asked.
+    func entries<T>(_ table: Any?, _ key: String, _ type: T.Type = T.self) throws -> [(key: String, value: T)] {
+        let all = try XCTUnwrap(table as? NSDictionary, key)
+        return try all.map { entry in
+            (try XCTUnwrap(entry.key as? String, key), try XCTUnwrap(entry.value as? T, "\(key) \(entry.key)"))
+        }
+    }
+
+    func table<T>(_ key: String, _ type: T.Type = T.self) throws -> [(key: String, value: T)] {
+        try entries(Self.golden[key], key)
     }
 
     func testTheSameTables() throws {
         XCTAssertEqual(Atlas.version, Self.golden["atlas"] as? String)
         XCTAssertEqual(Atlas.languages, Self.golden["languages"] as? [String])
-        let marks: [String: [Any]] = try table("marks")
-        XCTAssertEqual(Set(Currencies.rows.keys), Set(marks.keys))
+        let marks = try table("marks", [Any].self)
+        XCTAssertEqual(Set(Currencies.rows.keys), Set(marks.map(\.key)))
         for (code, expected) in marks {
             XCTAssertEqual(currencySymbol(code), expected[0] as? String, code)
             XCTAssertEqual(currencyPlaces(code), expected[1] as? Int, code)
@@ -31,25 +41,28 @@ final class CurrenciesTests: XCTestCase {
     }
 
     func testTheLanguageMatchedAlike() throws {
-        let language: [String: String] = try table("language")
+        let language = try table("language", String.self)
         XCTAssertFalse(language.isEmpty)
         for (tag, expected) in language { XCTAssertEqual(currencyLanguage(tag), expected, tag) }
     }
 
     func testEveryNameInEveryLanguage() throws {
-        let names: [String: [String: String]] = try table("names")
-        XCTAssertEqual(Set(names.keys), Set(Atlas.languages))
+        let names = try table("names", NSDictionary.self)
+        XCTAssertEqual(Set(names.map(\.key)), Set(Atlas.languages))
         for (lang, byCode) in names {
-            for (code, expected) in byCode { XCTAssertEqual(currencyName(code, locale: lang), expected, "\(code) in \(lang)") }
+            for (code, expected) in try entries(byCode, lang, String.self) {
+                XCTAssertEqual(currencyName(code, locale: lang), expected, "\(code) in \(lang)")
+            }
         }
-        let asked: [String: [String: String]] = try table("asked")
-        for (tag, byCode) in asked {
-            for (code, expected) in byCode { XCTAssertEqual(currencyName(code, locale: tag), expected, "\(code) in \(tag)") }
+        for (tag, byCode) in try table("asked", NSDictionary.self) {
+            for (code, expected) in try entries(byCode, tag, String.self) {
+                XCTAssertEqual(currencyName(code, locale: tag), expected, "\(code) in \(tag)")
+            }
         }
     }
 
     func testCodesOfEveryKind() throws {
-        let codes: [String: [String: Any]] = try table("codes")
+        let codes = try table("codes", [String: Any].self)
         XCTAssertFalse(codes.isEmpty)
         for (code, expected) in codes {
             XCTAssertEqual(isKnownCurrency(code), expected["known"] as? Bool, code)

@@ -163,19 +163,24 @@ ${t.languages.map((l) => `        ${literal(l, true)} to ${literal(t.names[l]!, 
 }
 
 /**
- * Tags asked of the language matching: every kind locale-atlas matches, some it has no language for, and the ones an
- * app hands over from its platform (Foundation's `Locale.current.identifier`, Java's `Locale.toString()`).
+ * Tags asked of the language matching: every kind locale-atlas matches, some it has no language for, the ones an app
+ * hands over from its platform (Foundation's `Locale.current.identifier`, Java's `Locale.toString()`), and a `_` a
+ * combining mark follows (`es_\u0301UY`), still a separator, as JavaScript reads it.
  */
 export const LANGUAGE_QUERIES = [
   "en", "es", "es-UY", "es_UY", "ES", "es-419", "pt", "pt-PT", "pt-BR", "pt_br", "fr-CA", "de-AT", "it-CH", "ru-RU",
   "ar-EG", "zh", "zh-CN", "zh-SG", "zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hans", "zh-Hant-CN", "zh-Hans-TW",
   "zh_Hant_HK", "yue", "yue-HK", "yue-CN", "yue-Hans", "cmn", "cmn-TW", "cmn-Hans-CN", "en-GB", "ja", "ja-JP", "ko",
   "sr-Latn-RS", "nb", "*", "", "x-private", "e", "toolong", "zh-Hant_TW", "zh_TW_#Hant", "es_UY@calendar=gregorian",
+  "es_\u0301UY",
 ];
-/** Codes asked of every lookup: in any case (`uſd` is `USD` upper-cased), units, market codes, and strings that are none. */
+/**
+ * Codes asked of every lookup: in any case (`uſd` is `USD` upper-cased), units, market codes, and strings that are none,
+ * `\u212AWD` among them: a Kelvin sign, not a K, which is no code, though Swift's `==` takes it for `KWD`.
+ */
 export const CODE_QUERIES = [
   "UYU", "usd", "Eur", "BRL", "ARS", "CNY", "CNH", "JPY", "KWD", "UI", "ui", "UP", "UR", "UYI", "GGP", "XAU", "XDR",
-  "HRK", "ZZZ", "", "UY", "UYUU", " UYU", "uſd",
+  "HRK", "ZZZ", "", "UY", "UYUU", " UYU", "uſd", "\u212AWD",
 ];
 /** Tags whose names are asked for those codes, through the matching. */
 const ASKED = ["es-UY", "pt-PT", "zh-TW", "fr-CA", "ja", "", "*"];

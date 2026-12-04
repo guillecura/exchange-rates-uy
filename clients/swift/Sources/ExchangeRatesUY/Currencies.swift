@@ -49,6 +49,11 @@ enum Currencies {
         return out
     }
 
+    /// `s` as a key of the tables, all of which are ASCII: nil for a string with any other scalar. Swift's `==` takes
+    /// canonically equivalent strings for the same, so a Kelvin sign (U+212A) would find "KWD" where JavaScript's `Map`
+    /// and Kotlin's find nothing.
+    private static func key(_ s: String) -> String? { s.unicodeScalars.allSatisfy(\.isASCII) ? s : nil }
+
     private static func ascii(_ s: String, _ counts: ClosedRange<Int>, _ allowed: (Unicode.Scalar) -> Bool) -> Bool {
         counts.contains(s.unicodeScalars.count) && s.unicodeScalars.allSatisfy { $0.isASCII && allowed($0) }
     }
@@ -58,8 +63,12 @@ enum Currencies {
 
     /// The language a currency is named in for `tag` (BCP 47: "es-UY", "pt-PT", "zh-TW"): one of locale-atlas's, by its
     /// exact tag, then its script, then its region, then the language alone; English when it has none of that language.
+    /// Each `_` read as `-` scalar by scalar, as JavaScript replaces them: Foundation's `replacingOccurrences` does not
+    /// match a `_` that a combining mark after it joins into one character.
     static func language(_ tag: String) -> String {
-        func subtags(_ t: String) -> [String] { split(t.replacingOccurrences(of: "_", with: "-"), "-") }
+        func subtags(_ t: String) -> [String] {
+            split(String(String.UnicodeScalarView(t.unicodeScalars.map { $0 == "_" ? "-" : $0 })), "-")
+        }
         let parts = subtags(tag)
         var lang = parts[0].lowercased()
         guard ascii(lang, 2...3, lower) else { return "en" }
@@ -82,21 +91,20 @@ enum Currencies {
     /// What it is called in the language for `tag`: English's where that language has no name of its own, the code
     /// for a currency locale-atlas does not have.
     static func name(_ iso: String, in tag: String) -> String {
-        let code = iso.uppercased()
-        return named[language(tag)]?[code] ?? named["en"]?[code] ?? iso
+        key(iso.uppercased()).flatMap { code in named[language(tag)]?[code] ?? named["en"]?[code] } ?? iso
     }
 
     /// Its mark: `own` where somebody wrote one, else the peso's `$` and every other currency's international symbol
     /// (US$, R$, €), else its code.
     static func symbol(_ iso: String, own: String = "") -> String {
         if !own.isEmpty { return own }
-        if let s = rows[iso.uppercased()]?.symbol, !s.isEmpty { return s }
+        if let code = key(iso.uppercased()), let s = rows[code]?.symbol, !s.isEmpty { return s }
         return iso
     }
 
     /// ISO 4217's places, 2 where it gives none.
-    static func places(_ iso: String) -> Int { rows[iso.uppercased()]?.places ?? 2 }
+    static func places(_ iso: String) -> Int { key(iso.uppercased()).flatMap { rows[$0]?.places } ?? 2 }
 
     /// Whether `iso` is an upper-case code locale-atlas has.
-    static func isKnown(_ iso: String) -> Bool { rows[iso] != nil }
+    static func isKnown(_ iso: String) -> Bool { key(iso).map { rows[$0] != nil } ?? false }
 }
