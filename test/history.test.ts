@@ -106,8 +106,8 @@ both("a pair's history is answered from memory once the index is built: each cur
     assert.deepEqual((await get(app, "/api/pairs/USD-UYU/history?from=2026-11-20&to=2026-11-22")).body.days.map((d: any) => d.day), ["2026-11-21"]);
     assert.deepEqual(asked(), [], "a range within the days kept");
 
-    // A tick that keeps nothing (no slot due): what is kept stays.
-    assert.deepEqual(await app.tick(new Date("2026-11-26T00:00:00Z")), []);
+    // A tick that keeps nothing (no slot due, the owed day, the 24th, kept): what is kept stays.
+    assert.deepEqual(await app.tick(new Date("2026-11-25T03:00:00Z")), []);
     reads.length = 0;
     await get(app, "/api/pairs/USD-UYU/history?from=2026-11-01&to=2026-11-30");
     assert.deepEqual(asked(), []);

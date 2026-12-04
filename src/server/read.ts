@@ -105,7 +105,24 @@ export async function indexWhenSmall(
   return true;
 }
 
-/** Reads whatever is due now: the bank's latest slot of the day that has come and is not taken; then its (iso, day) index once it is cheap (`indexWhenSmall`). */
+/**
+ * The bank's working day whose figures should be kept by now: today's from the last slot on (the bank publishes a
+ * day once, after its market closes), before that the last working day before today.
+ */
+export function owedDay(day: string, hour: number, weekday: number, official: Schedule["official"]): string {
+  const last = Math.max(...official.hours);
+  if (official.weekdays.includes(weekday) && hour >= last) return day;
+  for (let back = 1; back <= 7; back++) {
+    if (official.weekdays.includes((weekday - back + 7) % 7)) return shift(day, -back);
+  }
+  return shift(day, -1);
+}
+
+/**
+ * Reads whatever is due now: the bank's latest slot of the day that has come and is not taken; between slots, while
+ * the bank's owed day (`owedDay`) is not kept yet, a read each quarter hour (a slot that failed, or a day the bank
+ * published late, comes in as soon as it is there); then the (iso, day) index once it is cheap (`indexWhenSmall`).
+ */
 export async function tick(sql: Sql, now: Date, schedule: Schedule = DEFAULT_SCHEDULE): Promise<string[]> {
   const { day, hour, weekday } = localTime(now, schedule.timeZone);
   const done: string[] = [];
@@ -115,8 +132,15 @@ export async function tick(sql: Sql, now: Date, schedule: Schedule = DEFAULT_SCH
     await readOfficial(sql, day);
     done.push(`official:${due}`);
   }
-  const [official] = await sql.all<{ day: string | null }>(`select max(day) as day from {official}`).catch(() => []);
-  if (official?.day) await indexWhenSmall(sql, "official", official.day).catch(() => false);
+  const newest = async () => (await sql.all<{ day: string | null }>(`select max(day) as day from {official}`).catch(() => []))[0]?.day ?? null;
+  let kept = await newest();
+  const quarter = `${String(hour).padStart(2, "0")}:${Math.floor(now.getUTCMinutes() / 15) * 15}`;
+  if (!done.length && (kept ?? "") < owedDay(day, hour, weekday, s) && (await claim(sql, day, `official:catch-up:${quarter}`))) {
+    await readOfficial(sql, day);
+    done.push("official:catch-up");
+    kept = await newest();
+  }
+  if (kept) await indexWhenSmall(sql, "official", kept).catch(() => false);
   return done;
 }
 
