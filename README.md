@@ -19,7 +19,7 @@
 </p>
 <!-- /header -->
 
-**Uruguay's exchange rates, on your own backend.** The **official** rate (Banco Central del Uruguay: buying and selling, every working day), any pair between the currencies you choose, read on the schedule you choose, served by an API, a public page with a converter, and a panel to add currencies and pairs. And the **market** rate (ExchangeRate-API: every currency, every day; its past back to March 2024 from the archive this package ships), read by the clients themselves, since its terms let no server hand it on.
+**Uruguay's exchange rates, on your own backend.** The **official** rate (Banco Central del Uruguay: buying and selling, every working day), any pair between the currencies you choose, read on the schedule you choose, served by an API, a public page with a converter, and a panel to add currencies and pairs. And the **market** rate (ExchangeRate-API: every currency, every day; its past back to March 2024 from the archive this package ships), read by the clients themselves, since its terms let no server hand it on. And Uruguay's **inflation** (INE's IPC, every month since 1937), shipped in the package and read by the clients, to carry an amount from one month to another.
 
 **Demo: [rates.whitebear.io](https://rates.whitebear.io)**, Whitebear's rates tool, running on this package.
 
@@ -28,7 +28,7 @@ npx exchange-rates-uy serve
 # → http://localhost:8787 with the page, http://localhost:8787/api/pairs with the rates
 ```
 
-No API keys and no accounts: both sources are free and open. It brings no database and no host of its own: it runs on the ones you already have.
+No API keys and no accounts: every source is free and open. It brings no database and no host of its own: it runs on the ones you already have.
 
 | Database | Adapter |
 | --- | --- |
@@ -57,6 +57,7 @@ No API keys and no accounts: both sources are free and open. It brings no databa
 - [The library](#the-library)
 - [How it keeps the rates](#how-it-keeps-the-rates)
 - [The market](#the-market)
+- [Inflation (IPC)](#inflation-ipc)
 - [With an AI agent](#with-an-ai-agent)
 - [Credits](#credits)
 
@@ -73,6 +74,7 @@ Neither replaces the other, and they are never averaged: an average of an offici
 - **Answers any pair**: what the bank published directly where it did, else a division through the peso with both spreads compounded, which is what going through it costs. A pair is computed when asked, so one added today has its history at once.
 - **Serves an API** anybody may read from any origin, **a public page** with the pairs and a converter, and **a panel** to add currencies and pairs, retire, star and order them, read now, and load the bank's history back to 2018 or earlier.
 - **Leaves the market to the clients**: the JavaScript, Swift and Kotlin clients read ExchangeRate-API themselves (and the page, in the browser), with a server or without one, and the market's past from the package's archive. Its terms let anybody use its figures, for money too, with its credit beside them, but let no product hand them on: a server that answered them would be one ([why](#the-market)).
+- **Carries money through inflation**: INE's IPC, every month since July 1937, ships in the package ([`data/ipc.json`](data/ipc.json)) and gains INE's newest month on its own each month. Every client reads the newest release's copy and answers a month (`ipc`), a run of months (`ipcHistory`) and an amount of one month's pesos in another's (`adjust`). The server keeps none of it: no table, nothing for the ticks ([Inflation](#inflation-ipc)).
 - **Writes rates the way people read them**: four digits that mean something (`40.08`, `0.0256`, `1592`), and money with its code, because `$` alone says nothing.
 
 ## Quick start
@@ -206,7 +208,7 @@ Any hours and any days. Whatever runs it only has to call `tick` often enough (e
 | `/api/official` | The bank's reading: each currency in pesos (`perLocal`) and what it published against the dollar (`published`). |
 | `/api/currencies?lang=es` | The kept currencies: name (in `lang`, or the nearest of locale-atlas's languages), mark, decimals, whether the BCU quotes them. |
 | `/api/status` | The bank's newest day and the last readings. |
-| `/api` | The endpoints, the credits, and where a client reads the market (`market`). |
+| `/api` | The endpoints, the credits, and where a client reads the market (`market`) and the IPC (`ipc`). |
 
 There is no market here: `/api/market`, and `source=market` on `convert` and `history`, answer 410. The [clients](#connect-an-app) read it themselves and add it to `pairs()`, `convert` and `history` as before ([why](#the-market)).
 
@@ -270,12 +272,12 @@ What a browser says about where a call comes from stops other web pages from usi
 
 ## Connect an app
 
-One package, three clients, all in this repository, with the same calls and names (`official`, `market`, `pairs`, `currencies`, `history`, `convert`) and **two ways to answer the bank's**:
+One package, three clients, all in this repository, with the same calls and names (`official`, `market`, `pairs`, `currencies`, `history`, `convert`, and the IPC's `ipc`, `ipcHistory`, `adjust`) and **two ways to answer the bank's**:
 
 - **With a server**: give the client its address. It asks your exchange-rates-uy server for the official rates, their history and the pairs you chose.
 - **Without one**: give it nothing, or the pairs you want. It reads the BCU itself, with the same arithmetic the server uses. Nothing to deploy. What it cannot do: the BCU from a web page (the bank lets no other site call it; on a phone, a server or a script it is fine).
 
-**The market is read by the client either way**: ExchangeRate-API's table for today, the package's archive for a day gone by ([below](#the-market)). With a server, `pairs()` is the server's pairs with the market worked out on the device, and `market()`, `convert` (`source: "market"`, the default) and `history` (`source: "market"`) never ask the server. An app that shows the market shows its credit beside it (`market.credit`); one that only needs the official rate never reads it, and owes nobody a credit.
+**The market is read by the client either way**: ExchangeRate-API's table for today, the package's archive for a day gone by ([below](#the-market)). With a server, `pairs()` is the server's pairs with the market worked out on the device, and `market()`, `convert` (`source: "market"`, the default) and `history` (`source: "market"`) never ask the server. An app that shows the market shows its credit beside it (`market.credit`); one that only needs the official rate never reads it, and owes nobody a credit. So is the IPC: `ipc`, `ipcHistory` and `adjust` read the package's file, never the server ([Inflation](#inflation-ipc)).
 
 | Platform | Install from this repository |
 | --- | --- |
@@ -439,12 +441,15 @@ each release:
 
 ```sh
 npm install
-npm test                              # the server on SQLite and on Postgres (PGlite), the JS client, the copy of locale-atlas
+npm test                              # the server on SQLite and on Postgres (PGlite), the JS client, the copy of locale-atlas, the IPC
 npm run typecheck
 npm run build
 swift test                            # the Swift client
 cd clients/kotlin && ./gradlew test   # the Kotlin client (JDK 17)
+npm run ipc                           # INE's months not kept yet, into data/ipc.json
 ```
+
+The IPC is INE's spreadsheet, read by [`scripts/ipc.ts`](scripts/ipc.ts) (no dependency: the workbook is a ZIP of XML) into [`data/ipc.json`](data/ipc.json). It writes nothing when the sheet is not what it was (its titles, its header, its footer), a month is missing, October 2022 is not 100, one of INE's changes is more than 0.01 points from what the index says, the newest month is not last month or the one before, or a month already kept now reads otherwise: then it names the months and fails, and `npm run ipc -- --revise` takes INE's revision. `npm run ipc -- --golden` writes [`test/ipc-golden.json`](test/ipc-golden.json), what the JavaScript answers, which the Swift and Kotlin tests ask their own.
 
 The currencies' names, marks and decimals are [locale-atlas](https://github.com/guillecura/locale-atlas)'s, a devDependency that [`scripts/atlas.ts`](scripts/atlas.ts) copies into the package: [`src/rates/atlas.ts`](src/rates/atlas.ts), the Swift and Kotlin clients' `Atlas` files (the same tables, as the same strings), and [`test/golden.json`](test/golden.json), what the JavaScript answers, which the Swift and Kotlin tests ask their own. After `npm update locale-atlas`, `node scripts/atlas.ts` copies it again; `npm test` fails when a copy is not the locale-atlas package-lock.json installs.
 
@@ -452,8 +457,8 @@ A release is one number. `npm version minor` (or `patch`) bumps package.json, an
 
 npm takes the package only from [the archive's workflow](.github/workflows/archive.yml) (trusted publishing), which releases in three ways:
 
-- **Every month**, on its own: it adds the new days and copies locale-atlas's newest 1.x in (when the JavaScript, Swift and Kotlin tests all take it, run on macOS, where the Swift client builds), and publishes a patch when either changed, and nothing otherwise.
-- **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`: it adds whatever days there are (and locale-atlas, as above), bumps, commits, tags and publishes, even when no day was added.
+- **Every month**, on its own, from the 3rd to the 8th at 18:00 in Montevideo (INE publishes the month gone by in its first working days), each day `data/ipc.json` still lacks that month, and on the 8th when nothing was released that month: it takes INE's new month (`npm run ipc`), adds the market's days up to yesterday and copies locale-atlas's newest 1.x in (when the JavaScript, Swift and Kotlin tests all take it, run on macOS, where the Swift client builds), and publishes a patch the day `data/ipc.json` gains a month, or on the 8th when nothing was released that month (INE late), and nothing otherwise. `npm run ipc` failing, or finding a month INE revised, turns its step red and keeps `data/ipc.json` as it was: the release goes on without it.
+- **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`, and `revise` to take INE's revisions (`npm run ipc -- --revise`): it adds whatever days and months there are (and locale-atlas, as above), bumps, commits, tags and publishes, even when nothing was added.
 - **A tag pushed**: `npm version minor && git push --follow-tags` pushes the commit and its tag `v<version>`, and the workflow publishes that tag when package.json says the same version and npm does not have it yet.
 
 ## The market
@@ -462,20 +467,96 @@ ExchangeRate-API's open endpoint lets anybody use its figures, for money too, wi
 
 ### Its past
 
-ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0, so it may be handed on and asks no credit) within about one percent of ExchangeRate-API's. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) that publishes the package when a month was added), and it is free to use as it is:
+ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0, so it may be handed on and asks no credit) within about one percent of ExchangeRate-API's. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) with each monthly release), and it is free to use as it is:
 
 ```js
 const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-11.json").then((r) => r.json());
 nov.days["2026-11-20"].UYU;   // pesos per dollar that day
 ```
 
-Every client reads a past day from there at the version it runs (`exchange-rates-uy@<version>` on jsDelivr, or the repository's tag `v<version>` when jsDelivr fails), a month a request, kept in memory; nothing else is asked for the past. For a day its version's archive does not have (a month after it, or the rest of a month the release was cut in) it reads the newest release's copy of that month (`@2`, or the repository's `main`). A day's table is taken only whole and plausible (the peso in it, every figure a finite number above zero); one that is not counts as missing, and a day the archive lacks answers the last one before it (within a week), with its own `day`. The days of the month under way reach the archive when the month ends, so until then a day gone by in it answers the archive's last. A day before 2024-03-02 has no market table: ask for the official rate there. ExchangeRate-API's daily tables are not in the archive: its terms let you use them, not publish them.
+Every client reads a past day from there at the version it runs (`exchange-rates-uy@<version>` on jsDelivr, or the repository's tag `v<version>` when jsDelivr fails), a month a request, kept in memory; nothing else is asked for the past. For a day its version's archive does not have (a month after it, or the rest of a month the release was cut in) it reads the newest release's copy of that month (`@2`, or the repository's `main`). A day's table is taken only whole and plausible (the peso in it, every figure a finite number above zero); one that is not counts as missing, and a day the archive lacks answers the last one before it (within a week), with its own `day`. The days after a release reach the archive with the next one (each month, between the 3rd and the 8th), so until then a day gone by among them answers the archive's last. A day before 2024-03-02 has no market table: ask for the official rate there. ExchangeRate-API's daily tables are not in the archive: its terms let you use them, not publish them.
+
+## Inflation (IPC)
+
+Uruguay's official inflation is the Instituto Nacional de Estadística's Índice de Precios del Consumo (IPC): one general index, base October 2022 = 100, linked back to July 1937, published once a month in the first working days of the next. The package ships it as [`data/ipc.json`](data/ipc.json), copied from INE's spreadsheet by [`scripts/ipc.ts`](scripts/ipc.ts), and its monthly release adds INE's newest month on its own ([Develop](#develop)). The server keeps none of it (no table, no route, nothing the ticks do): its `/api` only says where the file is (`ipc`).
+
+```json
+{
+  "series": "IPC", "base": "2022-10", "from": "1937-07", "to": "2026-11",
+  "fields": ["index", "monthly", "yearToDate", "twelveMonths"],
+  "source": { "label": "Instituto Nacional de Estadística (INE)", "href": "…", "file": "…" },
+  "changes": "…",
+  "months": {
+    "1937-07": [1.5944905510202967e-7, null, null, null],
+    "2026-11": [120.18978447, 0.3, 5.14, 5.04]
+  }
+}
+```
+
+A month is its index as INE stores it, and INE's monthly, year-to-date and 12-month changes in percent, rounded to two decimals as INE publishes them (`null` where INE has none). The file names no time it was read, so it changes only when the figures do, and it is free to use as it is: `https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/ipc.json`.
+
+Every client reads it, with a server or without one, and never asks the server: the newest release's copy first (`exchange-rates-uy@2` on jsDelivr), the repository's `main` when that one fails or lags behind the month INE must have published (from the 6th of a month, the month before; until then, the one before that), and its own version's copy only when neither answers. It keeps the file six hours (a minute after a read that gave nothing), and every answer comes from one file. Months are `YYYY-MM`.
+
+```ts
+const now = await rates.ipc();                                   // the newest month: { asked, month, base, index, monthly, yearToDate, twelveMonths }
+await rates.ipc("2022-12");                                      // twelveMonths: 8.29, 2022's inflation
+await rates.ipcHistory();                                        // the 12 months up to the newest
+await rates.ipcHistory({ from: "2020-01", to: "2020-12" });      // both included
+const rent = await rates.adjust({ amount: 25000, from: "2024-03" }); // March 2024's pesos in the newest month's
+rent.result;                                                     // amount × factor; rent.inflation, in percent
+```
+
+```swift
+let now = try await rates.ipc()                                  // ipc(month: "2022-12")
+let year = try await rates.ipcHistory(from: "2020-01", to: "2020-12")
+let rent = try await rates.adjust(25000, from: "2024-03")         // rent.result; to: the newest month by default
+```
+
+```kotlin
+val now = rates.ipc()                                            // ipc("2022-12")
+val year = rates.ipcHistory(from = "2020-01", to = "2020-12")
+val rent = rates.adjust(25000.0, from = "2024-03")              // rent.result; to = the newest month by default
+```
+
+The arithmetic is the index's and nothing else, the same doubles in JavaScript, Swift and Kotlin (all three are asked [`test/ipc-golden.json`](test/ipc-golden.json)): between two months the factor is the later month's index over the earlier's, the inflation is the factor less one, in percent, and an amount is carried by multiplying it by the factor. `to` is the newest month when not given, and the newest when it is later; `from` may come after `to`, which carries an amount back (a factor below 1). A month not out yet asked of `ipc` answers the newest, and `month` says which (`asked` is what was asked). A month not written `YYYY-MM` (a day is not a month) is a `RangeError` (in Swift a `RatesError` 400, in Kotlin an `IllegalArgumentException`); one before July 1937, or a `from` INE has not published yet, a 404.
+
+- **INE's changes and the index's**: `ipc` answers the changes INE publishes, the official figures; `adjust`'s `inflation` is the index's own ratio, and the two can differ in the second decimal: 2022's inflation is 8.29 in `ipc("2022-12")` and 8.30 in `adjust({ amount: 1, from: "2021-12", to: "2022-12" })`.
+- **Old pesos**: the index carries prices, not the currency: an amount before March 1993 was in nuevos pesos, a thousand to today's peso, and before July 1975 in old pesos, a thousand to a nuevo peso. Carried to today, 1,000 nuevos pesos of 1990 are `result / 1000` pesos.
+- **Between two days**: the IPC is monthly. The bank's Unidad Indexada follows it a day at a time, every calendar day, so the factor between two days is the UI on the later over the UI on the earlier. On a server, `UI` must be kept (add it in the panel); the client alone reads any pair's history from the bank. `official()` answers the bank's last working day, so it is not for this: `history` has the unit's every day.
+
+  ```ts
+  const ui = await rates.history("UI/UYU", { from: "2025-03-10", to: "2026-11-20" });
+  const factor = ui.at(-1)!.buy / ui[0].buy;   // 2026-11-20's pesos per 2025-03-10's
+  ```
+- **The real dollar**: the official dollar in one month's pesos is each month's rate divided by the IPC factor from that month to the month of the rate.
+
+  ```ts
+  const usd = await rates.history("USD/UYU", { from: "2025-01-01" });
+  const months = await rates.ipcHistory({ from: "2025-01" });
+  const real = months.flatMap(({ month, index }) => {
+    const day = usd.findLast((d) => d.day.startsWith(month));             // the month's last working day
+    return day ? [{ month, usd: day.sell, real: day.sell / (index / months[0].index) }] : []; // in January 2025's pesos
+  });
+  ```
+
+Without a client, the same from the library: `ipcFile()` reads the file as the clients do (`"absent"` or `"failed"` when there is none), and `ipcOn`, `ipcBetween`, `ipcFactor` and `adjustBy` answer from it, synchronously. The Swift and Kotlin clients have the four under the same names.
+
+```ts
+import { adjustBy, ipcFactor, ipcFile } from "exchange-rates-uy";
+
+const file = await ipcFile();
+if (typeof file === "object") {
+  ipcFactor(file, "2021-12", "2022-12");        // 1.0829576183161673
+  adjustBy(file, 25000, "2024-03").result;      // to: file.to
+}
+```
 
 ## Credits
 
-This package only reads the sources; it holds no licence for them. Whoever runs it, a server or an app, reads Banco Central del Uruguay and ExchangeRate-API on their own behalf and answers for following their terms (ExchangeRate-API's include the credit below and not handing its figures on, which is why the server does not read it).
+This package reads Banco Central del Uruguay and ExchangeRate-API on its reader's behalf and holds no licence for them: whoever runs it, a server or an app, answers for following their terms (ExchangeRate-API's include the credit below and not handing its figures on, which is why the server does not read it). The IPC it ships itself: INE's public series, copied unchanged but for rounding the changes, with INE named as its source.
 
 - Official rates: [Banco Central del Uruguay](https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx).
+- Inflation (IPC): [Instituto Nacional de Estadística](https://www.gub.uy/instituto-nacional-estadistica/indice-precios-consumo).
 - Market rates: [Rates By Exchange Rate API](https://www.exchangerate-api.com). Their open endpoint asks for this credit beside their figures, on every page or screen that shows them, and the public page shows it: keep it in any app that shows the market.
 - The market's past days: this package's archive, public domain (CC0); a `past` day's `credit` points here.
 - The currencies' names, marks and decimals: [locale-atlas](https://github.com/guillecura/locale-atlas) (MIT), copied into the package.

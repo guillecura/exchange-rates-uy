@@ -7,7 +7,7 @@ true whenever code changes.
 
 ## Layout
 
-- `src/rates/`: the sources (`bcu.ts`, `market.ts`), the arithmetic (`convert.ts`), money formatting, time.
+- `src/rates/`: the sources (`bcu.ts`, `market.ts`, `ipc.ts`), the arithmetic (`convert.ts`), money formatting, time.
 - `src/rates/atlas.ts`, the Swift and Kotlin clients' `Atlas` files and `test/golden.json`: the currencies' names, marks
   and places, copied from locale-atlas (a devDependency) by `scripts/atlas.ts`. Never edit them by hand.
 - `src/server/`: `createExchangeRates`: the API, the page and panel (`ui.ts`), the series, and the SQL (`sql.ts`,
@@ -16,6 +16,9 @@ true whenever code changes.
   server or alone. `clients/swift`, `clients/kotlin`: the apps'.
 - `data/market/`: the market's archive, one JSON file per month, built from CC0 data by `scripts/archive.ts` and
   extended every month by `.github/workflows/archive.yml`. Never add a third party's tables to it.
+- `data/ipc.json`: INE's IPC, every month since 1937-07, copied from INE's spreadsheet by `scripts/ipc.ts`
+  (`npm run ipc`) and extended every month by the same workflow; `test/ipc-golden.json` (`npm run ipc -- --golden`) is
+  what the JavaScript, Swift and Kotlin arithmetic must answer. Never edit them by hand.
 - `skills/exchange-rates-uy/SKILL.md`: the skill users copy into their projects.
 
 ## Rules

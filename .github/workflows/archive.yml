@@ -1,14 +1,16 @@
-# The market's archive, once a month: the days added up to yesterday (data/market), and the package published with
-# them, and with locale-atlas's newest 1.x copied in (scripts/atlas.ts) when it moved and the JavaScript, Swift and
-# Kotlin tests all take it. npm takes it from this workflow alone (trusted publishing: no token kept anywhere), so every
-# release goes through here, in one of three ways:
-#   - the schedule: a patch when days were added or locale-atlas moved, and nothing otherwise;
-#   - run by hand: whatever days there are, and a release with the bump chosen, even when no day was added;
+# The package's monthly release: INE's IPC for the month gone by (data/ipc.json, scripts/ipc.ts), the market's archive's
+# days up to yesterday (data/market), and locale-atlas's newest 1.x copied in (scripts/atlas.ts) when it moved and the
+# JavaScript, Swift and Kotlin tests all take it. npm takes it from this workflow alone (trusted publishing: no token
+# kept anywhere), so every release goes through here, in one of three ways:
+#   - the schedule, each day from the 3rd to the 8th, as INE publishes the month gone by's IPC in its first working
+#     days: a patch the day data/ipc.json gains a month, or on the 8th when nothing was released this month yet, and
+#     nothing otherwise;
+#   - run by hand: whatever days and months there are, and a release with the bump chosen, even when none was added;
 #   - a tag v<version> pushed (`npm version minor && git push --follow-tags`): that tag published, when package.json
 #     says the same version and npm does not have it yet.
 name: Archive
 on:
-  schedule: [{ cron: "0 9 1 * *" }]   # the 1st, 06:00 in Montevideo
+  schedule: [{ cron: "0 21 3-8 * *" }]   # the 3rd to the 8th, 18:00 in Montevideo
   workflow_dispatch:
     inputs:
       to: { description: "Add days up to this one (YYYY-MM-DD); yesterday by default", required: false }
@@ -17,6 +19,10 @@ on:
         type: choice
         options: [patch, minor]
         default: patch
+      revise:
+        description: "Take INE's changes to months data/ipc.json already keeps (npm run ipc -- --revise)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 permissions:
@@ -24,13 +30,45 @@ permissions:
   id-token: write
 concurrency: { group: archive }
 jobs:
+  # A scheduled day asks first whether it has anything to do, so the days after the month's release cost seconds and no
+  # macOS run: it goes on while data/ipc.json lacks the month gone by (INE has not published it, or it was not taken
+  # yet), and on the 8th when npm has no release of this month (Montevideo's), so the month's days go out even when INE
+  # is late.
+  when:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.when.outputs.go }}
+      last: ${{ steps.when.outputs.last }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - id: when
+        run: |
+          node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { readFileSync } from "node:fs";
+          const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Montevideo" }).format(new Date()).split("-").map(Number);
+          const month = `${y}-${String(m).padStart(2, "0")}`;
+          const gone = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+          const kept = JSON.parse(readFileSync("data/ipc.json", "utf8")).to;
+          const npm = await fetch("https://registry.npmjs.org/exchange-rates-uy");
+          if (!npm.ok) throw new Error(`npm answered ${npm.status}`);
+          const { time } = await npm.json();
+          const released = Object.entries(time).some(([v, at]) => v !== "created" && v !== "modified" && at.startsWith(month));
+          const last = d >= 8 && !released;
+          console.log(`go=${kept < gone || last ? "yes" : "no"}`);
+          console.log(`last=${last ? "yes" : "no"}`);
+          JS
+
   # The currencies' names, marks and places are locale-atlas's, copied into the package by scripts/atlas.ts: a newer 1.x
   # is taken and copied again, and handed to the archive below only when the JavaScript, Swift and Kotlin tests all take
   # it, so a release never carries a copy one client has not answered. On macOS, where the Swift client builds (Linux
   # keeps URLSession elsewhere). Whatever goes wrong here (npm, a name or a mark the tests pin, a field scripts/atlas.ts
   # refuses), the copy stays as it was and the run warns, and the month's archive still goes out.
   atlas:
-    if: github.event_name != 'push'
+    needs: when
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.when.outputs.go == 'yes') }}
     runs-on: macos-latest
     outputs:
       moved: ${{ steps.copy.outputs.moved }}
@@ -66,9 +104,9 @@ jobs:
             test/golden.json
 
   archive:
-    needs: atlas
+    needs: [when, atlas]
     # Run whatever became of the copy: the job above failing leaves it as it was, not the month without its archive.
-    if: ${{ !cancelled() && github.event_name != 'push' }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.when.outputs.go == 'yes') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,17 +121,36 @@ jobs:
       - run: npm run archive -- ${TO:+"$TO"}
         env:
           TO: ${{ inputs.to }}
+      # INE's months not kept yet (scripts/ipc.ts). A failure, or a month already kept that INE now gives otherwise
+      # (taken only by a run by hand with `revise`), turns this step red and leaves data/ipc.json as it was: the
+      # market's days go out all the same.
+      - continue-on-error: true
+        env:
+          REVISE: ${{ inputs.revise && '--revise' || '' }}
+        run: |
+          if ! npm run ipc -- $REVISE; then
+            git checkout -- data/ipc.json
+            echo "::error::INE's IPC was not taken: data/ipc.json stays as it was"
+            exit 1
+          fi
       - id: grew
-        run: echo "files=$(git status --porcelain data | wc -l)" >> "$GITHUB_OUTPUT"
-      # The schedule publishes only when days were added or locale-atlas moved (a patch); a run by hand always does, with
-      # its bump.
-      - if: steps.grew.outputs.files != '0' || needs.atlas.outputs.moved != '' || github.event_name == 'workflow_dispatch'
+        run: |
+          echo "files=$(git status --porcelain data/market | wc -l)" >> "$GITHUB_OUTPUT"
+          WAS=$(git show HEAD:data/ipc.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).to')
+          IPC=$(node -p 'require("./data/ipc.json").to')
+          if [[ "$IPC" > "$WAS" ]]; then echo "ipc=yes"; else echo "ipc=no"; fi >> "$GITHUB_OUTPUT"
+          echo "the IPC through $IPC (was $WAS)"
+      # The schedule publishes (a patch) the day data/ipc.json gains a month, or on the 8th when nothing was released
+      # this month yet; a run by hand always does, with its bump.
+      - if: github.event_name == 'workflow_dispatch' || steps.grew.outputs.ipc == 'yes' || needs.when.outputs.last == 'yes'
         env:
           GREW: ${{ steps.grew.outputs.files }}
           MOVED: ${{ needs.atlas.outputs.moved }}
           BUMP: ${{ inputs.bump || 'patch' }}
         run: |
           case "$BUMP" in patch|minor) ;; *) echo "::error::bump is patch or minor, not $BUMP"; exit 1 ;; esac
+          # The IPC's own checks (data/ipc.json and the clients' arithmetic) before anything is committed or tagged.
+          node --test test/ipc.test.ts
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Its `version` script (scripts/version.ts) writes the new version everywhere else it is kept and stages it:
@@ -102,16 +159,18 @@ jobs:
           V=$(node -p 'require("./package.json").version')
           git add data package.json package-lock.json src/rates/atlas.ts clients/swift/Sources/ExchangeRatesUY/Atlas.swift \
             clients/kotlin/src/main/kotlin/uy/exchangerates/Atlas.kt test/golden.json
+          MSG="the IPC through $(node -p 'require("./data/ipc.json").to')"
           if [ "$GREW" != "0" ]; then
-            git commit -m "the market's archive through $(ls data/market | tail -1 | cut -c1-7)${MOVED:+, and locale-atlas $MOVED's names and marks}: $V"
-          elif [ -n "$MOVED" ]; then
-            git commit -m "locale-atlas $MOVED's names and marks: $V"
-          else
-            git commit -m "$V"
+            MSG="$MSG, the market's archive through $(node -p 'const f = require("fs").readdirSync("data/market").sort().pop(); Object.keys(require(`./data/market/${f}`).days).sort().pop()')"
           fi
+          if [ -n "$MOVED" ]; then MSG="$MSG, locale-atlas $MOVED's names and marks"; fi
+          git commit -m "$MSG: $V"
           git tag "v$V"
           git push origin HEAD "v$V"
           npm publish --provenance --access public
+          # The clients read the newest data/ipc.json at @2 first: jsDelivr is asked to forget its copy (it would anyway).
+          curl -fsS -m 30 https://purge.jsdelivr.net/npm/exchange-rates-uy@2/data/ipc.json \
+            || echo "::warning::jsDelivr's @2 copy of data/ipc.json was not purged: it follows within its cache's time"
 
   # A tag pushed by hand. The tags the job above pushes start no run (GitHub's own token starts none), and npm would
   # have their version already anyway.
@@ -142,4 +201,7 @@ jobs:
         run: npm ci
       # Its prepublishOnly checks it first: the types, the tests (every copy of the version agrees) and the build.
       - if: steps.check.outputs.publish == 'yes'
-        run: npm publish --provenance --access public
+        run: |
+          npm publish --provenance --access public
+          curl -fsS -m 30 https://purge.jsdelivr.net/npm/exchange-rates-uy@2/data/ipc.json \
+            || echo "::warning::jsDelivr's @2 copy of data/ipc.json was not purged: it follows within its cache's time"
