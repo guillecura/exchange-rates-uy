@@ -5,7 +5,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The skill's name: its folder in the package and in the project. */
@@ -51,7 +51,8 @@ export function skillState(source: string, target: string): "missing" | "same" |
 /** The skill copied in: asks before replacing a copy that differs; says where it went. Returns the exit code. */
 export async function installSkill(io: SkillIO, o: SkillOptions): Promise<number> {
   const source = o.source ?? SKILL_SOURCE;
-  const target = join(o.cwd, o.dir ?? SKILL_HOME, SKILL_NAME);
+  // resolve, not join: an absolute --dir is that folder, not one under the project.
+  const target = resolve(o.cwd, o.dir ?? SKILL_HOME, SKILL_NAME);
   const shown = relative(o.cwd, target) || ".";
   const state = skillState(source, target);
   if (state === "same") {

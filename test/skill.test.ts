@@ -57,12 +57,16 @@ test("skill: a copy that differs is replaced only after a yes", async () => {
   }
 });
 
-test("skill --dir: another agent's folder", async () => {
+test("skill --dir: another agent's folder, relative to the project or absolute", async () => {
   const cwd = project();
+  const elsewhere = project();
   try {
     await installSkill(io(true), { cwd, dir: ".agents/skills" });
     assert.equal(readFileSync(join(cwd, ".agents/skills/exchange-rates-uy/SKILL.md"), "utf8"), SOURCE);
+    await installSkill(io(true), { cwd, dir: elsewhere });
+    assert.equal(readFileSync(join(elsewhere, "exchange-rates-uy/SKILL.md"), "utf8"), SOURCE);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+    rmSync(elsewhere, { recursive: true, force: true });
   }
 });
