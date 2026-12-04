@@ -427,8 +427,8 @@ A release is one number. `npm version minor` (or `patch`) bumps package.json, an
 
 npm takes the package only from [the archive's workflow](.github/workflows/archive.yml) (trusted publishing), which releases in three ways:
 
-- **Every month**, on its own: it adds the new days and copies locale-atlas's newest 1.x in (when the tests take it), and publishes a patch when either changed, and nothing otherwise.
-- **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`: it adds whatever days there are, bumps, commits, tags and publishes, even when no day was added.
+- **Every month**, on its own: it adds the new days and copies locale-atlas's newest 1.x in (when the JavaScript, Swift and Kotlin tests all take it, run on macOS, where the Swift client builds), and publishes a patch when either changed, and nothing otherwise.
+- **Run by hand** (Actions → Archive → Run workflow), with `bump` `patch` or `minor`: it adds whatever days there are (and locale-atlas, as above), bumps, commits, tags and publishes, even when no day was added.
 - **A tag pushed**: `npm version minor && git push --follow-tags` pushes the commit and its tag `v<version>`, and the workflow publishes that tag when package.json says the same version and npm does not have it yet.
 
 ## The market

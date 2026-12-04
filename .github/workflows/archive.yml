@@ -1,6 +1,7 @@
 # The market's archive, once a month: the days added up to yesterday (data/market), and the package published with
-# them, and with locale-atlas's newest 1.x copied in (scripts/atlas.ts) when it moved. npm takes it from this workflow
-# alone (trusted publishing: no token kept anywhere), so every release goes through here, in one of three ways:
+# them, and with locale-atlas's newest 1.x copied in (scripts/atlas.ts) when it moved and the JavaScript, Swift and
+# Kotlin tests all take it. npm takes it from this workflow alone (trusted publishing: no token kept anywhere), so every
+# release goes through here, in one of three ways:
 #   - the schedule: a patch when days were added or locale-atlas moved, and nothing otherwise;
 #   - run by hand: whatever days there are, and a release with the bump chosen, even when no day was added;
 #   - a tag v<version> pushed (`npm version minor && git push --follow-tags`): that tag published, when package.json
@@ -23,33 +24,62 @@ permissions:
   id-token: write
 concurrency: { group: archive }
 jobs:
-  archive:
+  # The currencies' names, marks and places are locale-atlas's, copied into the package by scripts/atlas.ts: a newer 1.x
+  # is taken and copied again, and handed to the archive below only when the JavaScript, Swift and Kotlin tests all take
+  # it, so a release never carries a copy one client has not answered. On macOS, where the Swift client builds (Linux
+  # keeps URLSession elsewhere). Whatever goes wrong here (npm, a name or a mark the tests pin, a field scripts/atlas.ts
+  # refuses), the copy stays as it was and the run warns, and the month's archive still goes out.
+  atlas:
     if: github.event_name != 'push'
+    runs-on: macos-latest
+    outputs:
+      moved: ${{ steps.copy.outputs.moved }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - id: copy
+        run: |
+          COPIES="src/rates/atlas.ts clients/swift/Sources/ExchangeRatesUY/Atlas.swift clients/kotlin/src/main/kotlin/uy/exchangerates/Atlas.kt test/golden.json"
+          if ! (npm ci && npm update locale-atlas && node scripts/atlas.ts); then
+            echo "::warning::locale-atlas could not be copied: the copy stays as it was"
+          elif [ -n "$(git status --porcelain -- $COPIES)" ]; then
+            A=$(node -p 'require("locale-atlas/package.json").version')
+            if npm test && swift test && (cd clients/kotlin && ./gradlew test --no-daemon --console=plain); then
+              echo "moved=$A" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::locale-atlas $A fails the tests: the copy stays as it was"
+            fi
+          fi
+      - if: steps.copy.outputs.moved != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: atlas
+          path: |
+            package.json
+            package-lock.json
+            src/rates/atlas.ts
+            clients/swift/Sources/ExchangeRatesUY/Atlas.swift
+            clients/kotlin/src/main/kotlin/uy/exchangerates/Atlas.kt
+            test/golden.json
+
+  archive:
+    needs: atlas
+    # Run whatever became of the copy: the job above failing leaves it as it was, not the month without its archive.
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, registry-url: "https://registry.npmjs.org", cache: npm }
       - run: npm install -g npm@latest
+      # The copy the job above tested, and the package-lock.json that installs its locale-atlas, in place of these.
+      - if: needs.atlas.outputs.moved != ''
+        uses: actions/download-artifact@v4
+        with: { name: atlas }
       - run: npm ci
-      # The currencies' names, marks and places are locale-atlas's, copied into the package by scripts/atlas.ts: a newer
-      # 1.x is taken and copied again, so the release carries it. When the tests refuse it (a name or a mark they pin
-      # has changed), the copy stays as it was and the run warns, so the month's archive still goes out.
-      - id: atlas
-        run: |
-          COPIES="src/rates/atlas.ts clients/swift/Sources/ExchangeRatesUY/Atlas.swift clients/kotlin/src/main/kotlin/uy/exchangerates/Atlas.kt test/golden.json"
-          npm update locale-atlas
-          node scripts/atlas.ts
-          if [ -n "$(git status --porcelain -- $COPIES)" ]; then
-            A=$(node -p 'require("locale-atlas/package.json").version')
-            if npm test; then
-              echo "moved=$A" >> "$GITHUB_OUTPUT"
-            else
-              echo "::warning::locale-atlas $A fails the tests: the copy stays as it was"
-              git checkout -- $COPIES package-lock.json
-              npm ci
-            fi
-          fi
       - run: npm run archive -- ${TO:+"$TO"}
         env:
           TO: ${{ inputs.to }}
@@ -57,10 +87,10 @@ jobs:
         run: echo "files=$(git status --porcelain data | wc -l)" >> "$GITHUB_OUTPUT"
       # The schedule publishes only when days were added or locale-atlas moved (a patch); a run by hand always does, with
       # its bump.
-      - if: steps.grew.outputs.files != '0' || steps.atlas.outputs.moved != '' || github.event_name == 'workflow_dispatch'
+      - if: steps.grew.outputs.files != '0' || needs.atlas.outputs.moved != '' || github.event_name == 'workflow_dispatch'
         env:
           GREW: ${{ steps.grew.outputs.files }}
-          MOVED: ${{ steps.atlas.outputs.moved }}
+          MOVED: ${{ needs.atlas.outputs.moved }}
           BUMP: ${{ inputs.bump || 'patch' }}
         run: |
           case "$BUMP" in patch|minor) ;; *) echo "::error::bump is patch or minor, not $BUMP"; exit 1 ;; esac
