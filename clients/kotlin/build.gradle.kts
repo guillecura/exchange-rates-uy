@@ -28,6 +28,9 @@ tasks.test {
     useJUnitPlatform()
     // The answers the JavaScript gives (scripts/atlas.ts writes them), which CurrenciesTest asks of this client.
     inputs.file("../../test/golden.json")
+    // INE's IPC: the package's file, and two slices of it with the JavaScript's answers (scripts/ipc.ts), asked by IpcTest.
+    inputs.file("../../test/ipc-golden.json")
+    inputs.file("../../data/ipc.json")
 }
 
 publishing {

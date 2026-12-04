@@ -80,6 +80,46 @@ data class Conversion(
     val result: Double,
 )
 
+/**
+ * One month of INE's IPC: the index (base October 2022 = 100) and the changes INE publishes, in percent (the month's,
+ * the year's so far, the last twelve months'), null where INE has none.
+ */
+@Serializable
+data class IpcMonth(
+    val month: String,
+    val index: Double,
+    val monthly: Double? = null,
+    val yearToDate: Double? = null,
+    val twelveMonths: Double? = null,
+)
+
+/** The IPC of the month [asked] (the file's last when it was asked for a later one: [month] says which). */
+@Serializable
+data class Ipc(
+    val asked: String,
+    val month: String,
+    val base: String,
+    val index: Double,
+    val monthly: Double? = null,
+    val yearToDate: Double? = null,
+    val twelveMonths: Double? = null,
+)
+
+/**
+ * An amount of [from]'s pesos in [to]'s: [factor] is the index of [to] over [from]'s, [inflation] the change between
+ * them in percent (`(factor - 1) * 100`), [result] the amount times the factor.
+ */
+@Serializable
+data class Adjustment(
+    val amount: Double,
+    val from: String,
+    val to: String,
+    val base: String,
+    val factor: Double,
+    val inflation: Double,
+    val result: Double,
+)
+
 enum class Source(val wire: String) { OFFICIAL("official"), MARKET("market") }
 
 enum class Side(val wire: String) { BUY("buy"), SELL("sell"), MID("mid") }

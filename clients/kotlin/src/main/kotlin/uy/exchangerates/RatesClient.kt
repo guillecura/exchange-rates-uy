@@ -19,7 +19,8 @@ import uy.exchangerates.Direct.Companion.marketCross
  *
  * The market is read by the client either way, with a server or without one: ExchangeRate-API's table for today, the
  * package's archive for a day gone by (from 2 March 2024). ExchangeRate-API's terms let no server hand its figures on,
- * so whoever shows them reads them. Show its credit ([Market.credit]) beside its figures.
+ * so whoever shows them reads them. Show its credit ([Market.credit]) beside its figures. So is the IPC, INE's inflation
+ * ([ipc], [ipcHistory], [adjust]): data/ipc.json as the package's newest release ships it, kept ([IpcReader]).
  *
  *     val rates = RatesClient("https://your-server/api", key = "…")
  *     val alone = RatesClient.direct(listOf("USD/UYU", "EUR/UYU"))
@@ -36,6 +37,8 @@ class RatesClient private constructor(
     private val direct: Direct?,
     /** Where the market is read from, in both modes: [direct] without a server, a [Direct] of its own with one. */
     private val reader: Direct,
+    /** Where INE's IPC is read from, in both modes: the package's file, never a server. */
+    private val ipcReader: IpcReader = IpcReader(timeoutMillis),
 ) {
     /** On a server: its API's address (`…/api` included) and, when it asks for one, this app's key. */
     constructor(baseUrl: String, key: String? = null, timeoutMillis: Int = 15_000) :
@@ -49,11 +52,11 @@ class RatesClient private constructor(
             timeoutMillis: Int = 15_000,
         ): RatesClient = direct(Direct(pairs, currencies, timeoutMillis))
 
-        internal fun direct(d: Direct): RatesClient = RatesClient(null, null, d.timeoutMillis, d, d)
+        internal fun direct(d: Direct, ipc: IpcReader = IpcReader(d.timeoutMillis)): RatesClient = RatesClient(null, null, d.timeoutMillis, d, d, ipc)
 
-        /** On a server, with the market read by [reader] (a test's sources). */
-        internal fun server(baseUrl: String, key: String?, reader: Direct): RatesClient =
-            RatesClient(baseUrl.trimEnd('/'), key, reader.timeoutMillis, null, reader)
+        /** On a server, with the market read by [reader] and the IPC by [ipc] (a test's sources). */
+        internal fun server(baseUrl: String, key: String?, reader: Direct, ipc: IpcReader = IpcReader(reader.timeoutMillis)): RatesClient =
+            RatesClient(baseUrl.trimEnd('/'), key, reader.timeoutMillis, null, reader, ipc)
     }
 
     /** The server's address, or null without one. */
@@ -119,6 +122,29 @@ class RatesClient private constructor(
             "convert",
             mapOf("amount" to amount.toString(), "from" to from, "to" to to, "date" to date, "source" to Source.OFFICIAL.wire, "side" to side?.wire),
         )
+    }
+
+    /**
+     * The IPC, INE's inflation, of [month] (`YYYY-MM`; the newest by default, and the newest for a month not out yet:
+     * [Ipc.month] says which). Read by the client itself from the package's file (data/ipc.json, the newest release's,
+     * kept), with a server too: never asked of the server.
+     */
+    suspend fun ipc(month: String? = null): Ipc = io {
+        val file = ipcReader.file()
+        val m = ipcOn(file, month)
+        Ipc(month ?: file.to, m.month, file.base, m.index, m.monthly, m.yearToDate, m.twelveMonths)
+    }
+
+    /** The IPC month by month, from [from] to [to] (the newest by default), both included: the 12 months up to [to] unless told. */
+    suspend fun ipcHistory(from: String? = null, to: String? = null): List<IpcMonth> = io {
+        val file = ipcReader.file()
+        val end = ipcOn(file, to).month
+        ipcBetween(file, from ?: shiftMonth(end, -11).let { if (it < file.from) file.from else it }, end)
+    }
+
+    /** An amount of [from]'s pesos (`YYYY-MM`) in [to]'s (the newest month by default, and no later), carried by the IPC ([adjustBy]). */
+    suspend fun adjust(amount: Double, from: String, to: String? = null): Adjustment = io {
+        adjustBy(ipcReader.file(), amount, from, to)
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
