@@ -124,6 +124,27 @@ both("a pair's history is answered from memory once the index is built: each cur
   }
 });
 
+both("the bank's figures read again unchanged are not written again; a changed one is", async (open) => {
+  const raw = await open();
+  const t = withTables(raw, "rates_");
+  await migrate(t);
+  const reading = (buy: number, fetchedAt: number) => [{
+    day: "2026-12-03", perLocal: { USD: { buy, sell: buy + 1 }, EUR: { buy: 44, sell: 45 } }, published: {}, fetchedAt,
+  }];
+  const fetched = async () => Object.fromEntries((await t.all<{ iso: string; fetched_at: number }>(
+    "select iso, fetched_at from {official} order by iso")).map((r) => [r.iso, Number(r.fetched_at)]));
+  try {
+    await keepOfficial(t, reading(41, 1));
+    await keepOfficial(t, reading(41, 2));
+    assert.deepEqual(await fetched(), { EUR: 1, USD: 1 }, "the same figures: left as they were");
+    await keepOfficial(t, reading(41.5, 3));
+    assert.deepEqual(await fetched(), { EUR: 1, USD: 3 }, "only the changed row written");
+    assert.equal((await t.all<{ buy: number }>("select buy from {official} where iso = 'USD'"))[0]?.buy, 41.5);
+  } finally {
+    raw.close();
+  }
+});
+
 both("before the index is built, a pair's history reads its range as it is asked, in one read, never a currency's every day", async (open) => {
   const raw = await open();
   const t = withTables(raw, "rates_");

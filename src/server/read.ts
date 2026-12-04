@@ -121,8 +121,8 @@ export function owedDay(day: string, hour: number, weekday: number, official: Sc
 /**
  * Reads whatever is due now: the bank's latest slot of the day that has come and is not taken; between slots, while
  * the bank's owed day (`owedDay`) is not kept yet, each quarter hour the bank's last close (`bcuLastClose`), and a read
- * when it is a day not kept (a slot that failed, or a day the bank
- * published late, comes in as soon as it is there); then the (iso, day) index once it is cheap (`indexWhenSmall`).
+ * when it is a day not kept (a slot that failed, or a day the bank published late, comes in as soon as it is there), or
+ * once an hour when the bank doesn't say; then the (iso, day) index once it is cheap (`indexWhenSmall`).
  */
 export async function tick(sql: Sql, now: Date, schedule: Schedule = DEFAULT_SCHEDULE): Promise<string[]> {
   const { day, hour, weekday } = localTime(now, schedule.timeZone);
@@ -140,9 +140,10 @@ export async function tick(sql: Sql, now: Date, schedule: Schedule = DEFAULT_SCH
   const quarter = `${String(hour).padStart(2, "0")}:${Math.floor(now.getUTCMinutes() / 15) * 15}`;
   if (!done.length && kept < owedDay(day, hour, weekday, s) && (await claim(sql, day, `official:catch-up:${quarter}`))) {
     // First the bank's last close, a date, nothing written: the rates are read again only when the bank has a day not
-    // kept (or doesn't say). On a holiday the owed day never comes, and the quarter hours only ask.
+    // kept. On a holiday the owed day never comes, and the quarter hours only ask. When the bank doesn't say (its
+    // service failing), the rates are read in the hour's first quarter only.
     const closed = await bcuLastClose();
-    if (closed === null || closed > kept) {
+    if (closed === null ? now.getUTCMinutes() < 15 : closed > kept) {
       await readOfficial(sql, day);
       done.push("official:catch-up");
     }

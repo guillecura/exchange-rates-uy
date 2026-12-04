@@ -155,11 +155,12 @@ both("the clock reads each due slot once, and only on the days it is set for", a
     assert.deepEqual(await app.tick(new Date("2026-11-25T14:00:00Z")), ["official:10"]);
     assert.deepEqual(await app.tick(new Date("2026-11-25T14:30:00Z")), [], "taken already");
     assert.deepEqual(await app.tick(new Date("2026-11-25T17:05:00Z")), ["official:14"]);
-    // Saturday: no slot, but Friday's figures are owed and not kept (the fake bank stops at the 24th): a catch-up read,
-    // one per quarter hour.
+    // Saturday: no slot, but Friday's figures are owed and not kept (the fake bank stops at the 24th), and the bank
+    // doesn't say its last close: a catch-up read, once an hour.
     assert.deepEqual(await app.tick(new Date("2026-11-28T22:00:00Z")), ["official:catch-up"]);
     assert.deepEqual(await app.tick(new Date("2026-11-28T22:10:00Z")), [], "this quarter's taken");
-    assert.deepEqual(await app.tick(new Date("2026-11-28T22:15:00Z")), ["official:catch-up"]);
+    assert.deepEqual(await app.tick(new Date("2026-11-28T22:15:00Z")), [], "the bank doesn't say: not before the next hour");
+    assert.deepEqual(await app.tick(new Date("2026-11-28T23:00:00Z")), ["official:catch-up"]);
     assert.equal(bcuCalls, 4);
     assert.equal(marketCalls, 0, "the market is not the server's to read");
     sql.close();
@@ -178,6 +179,8 @@ both("a slot that failed is read again each quarter hour until the bank's owed d
       return down ? bcuAnswer([]) : bcuAnswer([dato(2225, "2026-12-02", 40.9, 40.9), dato(2225, "2026-12-03", 41.1, 41.1)]);
     },
     () => marketAnswer({ UYU: 40.5 }),
+    () => null,
+    () => "2026-12-03",
   );
   try {
     // Thursday 3 Dec 2026, 18:00 in Montevideo: the last slot, and the bank answers nothing.

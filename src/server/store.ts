@@ -131,8 +131,12 @@ export async function keepOfficial(sql: Sql, readings: readonly BcuReading[]): P
       if (iso === BCU_QUOTE) continue;
       const usd = r.published[`${iso}/USD`]?.sell ?? null;
       rows.push([
+        // A row the bank answers again unchanged is left as it is: a read again writes only what changed (D1 counts
+        // the rows written).
         `insert into {official} (day, iso, buy, sell, usd, fetched_at) values (?, ?, ?, ?, ?, ?)
-         on conflict (day, iso) do update set buy = excluded.buy, sell = excluded.sell, usd = excluded.usd, fetched_at = excluded.fetched_at`,
+         on conflict (day, iso) do update set buy = excluded.buy, sell = excluded.sell, usd = excluded.usd, fetched_at = excluded.fetched_at
+         where {official}.buy <> excluded.buy or {official}.sell <> excluded.sell
+           or coalesce({official}.usd, -1) <> coalesce(excluded.usd, -1)`,
         [r.day, iso, s.buy, s.sell, usd, r.fetchedAt],
       ]);
     }
