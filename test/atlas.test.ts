@@ -74,10 +74,13 @@ test("names in ten languages, the nearest for another, English for the rest; the
   assert.equal(currencySymbol("EUR"), "€");
   assert.equal(currencySymbol("UI"), "UI");
   assert.equal(currencySymbol("USD", "U$S"), "U$S", "the office's own mark wins");
+  assert.equal(currencySymbol("USD", ""), "US$", "an empty one does not");
   assert.equal(currencySymbol("ZZZ"), "ZZZ");
+  assert.equal(currencySymbol("zzz"), "zzz", "a code it does not know, as it was given");
 
   assert.deepEqual(["UYU", "JPY", "KWD", "COP", "UI", "UP", "UR", "XAU"].map(currencyPlaces), [2, 0, 3, 2, 0, 4, 2, 2]);
   assert.deepEqual(["UYU", "UI", "UP", "UR", "CNH", "GGP", "usd", "ZZZ", ""].map(isKnownCurrency), [true, true, true, true, true, true, false, false, false]);
+  assert.deepEqual(["es_UY", "pt-PT", "zh-TW", "ko"].map(currencyLanguage), ["es", "pt-BR", "zh-Hant", "en"]);
 
   assert.equal(currencyCountry("UI", "es"), "Uruguay", "a unit of account is its only country's");
   assert.equal(currencyCountry("XAF", "en"), "", "several countries'");

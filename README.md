@@ -310,6 +310,7 @@ let alone = RatesClient(pairs: ["USD/UYU", "EUR/UYU"])                          
 let bank = try await rates.official()                      // bank.perLocal["USD"]: Spread(buy:sell:)
 let market = try await rates.market()                      // market.perLocal()["EUR"]: pesos per euro
 let usd = try await rates.history("USD/UYU", from: "2026-01-01")
+currencySymbol("USD")                                      // "US$": no client, no network, no await
 ```
 
 **Kotlin** (Android needs `android.permission.INTERNET`)
@@ -318,13 +319,17 @@ let usd = try await rates.history("USD/UYU", from: "2026-01-01")
 // settings.gradle.kts: repositories { maven("https://jitpack.io") }
 // build.gradle.kts:    implementation("com.github.guillecura:exchange-rates-uy:v2.3.0")
 import uy.exchangerates.RatesClient
+import uy.exchangerates.currencyName
 
 val rates = RatesClient("https://your-server/api", key = "…")           // with a server
 val alone = RatesClient.direct(listOf("USD/UYU", "EUR/UYU"))           // without one
 
 val bank = rates.official()                                // suspends, on Dispatchers.IO
 val usd = rates.history("USD/UYU", from = "2026-01-01")
+currencyName("UYU", "es-UY")                               // "peso uruguayo": no client, no network, no suspend
 ```
+
+A currency's name, mark and decimals need neither a client nor the network: the Swift and Kotlin clients have the same five lookups as `exchange-rates-uy/money`, synchronous and offline ([The library](#the-library)).
 
 A refused call fails with the status and the server's own words (`RatesError`, `RatesError`, `RatesException`). A key belongs on a server: in a phone app it can be read out of the binary, so there it only says which app is asking; give each app its own. Showing the market's figures? Keep its credit beside them, on every screen that shows them: `market.credit` carries the one its `source` asks for.
 
@@ -334,7 +339,7 @@ Without a server: the same sources and arithmetic, to use inside an app of your 
 
 ```ts
 import { latestBcu, bcuCode, marketTable, officialCross, marketCross } from "exchange-rates-uy";
-import { money, rate, currencyName, currencySymbol } from "exchange-rates-uy/money";
+import { money, rate, currencyName, currencySymbol, currencyPlaces, isKnownCurrency, currencyLanguage } from "exchange-rates-uy/money";
 
 const bank = await latestBcu([{ iso: "USD", bcu: bcuCode("USD") }]);
 officialCross(bank!.perLocal, bank!.published, "USD", "UYU");  // { buy, sell }
@@ -347,6 +352,25 @@ money(1234.5, "UYU", "es-UY");   // "UYU 1.234,50"
 currencyName("UYU", "es");       // "peso uruguayo"
 currencyName("UYU", "pt-PT");    // "peso uruguaio": the nearest of locale-atlas's languages
 currencySymbol("USD");           // "US$", and "$" for "UYU"
+currencySymbol("USD", "U$S");    // "U$S": a mark of its own wins, unless it is empty
+currencyPlaces("JPY");           // 0
+isKnownCurrency("UI");           // true; "usd" is not (the other lookups take any case)
+currencyLanguage("pt-PT");       // "pt-BR": the language currencyName reads
+```
+
+The Swift and Kotlin clients have the same five, under the same names and with the same answers (all three are asked [`test/golden.json`](test/golden.json)), synchronous and offline: they read the same copy of locale-atlas, so a formatter, a list or a widget calls them with no client, no server and no network. Where an app has a function of the same name, Swift's are `ExchangeRatesUY.currencyName` and the rest; from Java, `Money.currencyName`.
+
+```swift
+import ExchangeRatesUY
+
+currencyName("UYU", locale: "es-UY")     // "peso uruguayo"
+currencySymbol("USD", override: "U$S")   // "U$S"
+```
+
+```kotlin
+import uy.exchangerates.currencyPlaces
+
+currencyPlaces("JPY")                    // 0
 ```
 
 ## How it keeps the rates

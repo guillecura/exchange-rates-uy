@@ -162,17 +162,20 @@ ${t.languages.map((l) => `        ${literal(l, true)} to ${literal(t.names[l]!, 
 `;
 }
 
-/** Tags asked of the language matching: every kind locale-atlas matches, and some it has no language for. */
+/**
+ * Tags asked of the language matching: every kind locale-atlas matches, some it has no language for, and the ones an
+ * app hands over from its platform (Foundation's `Locale.current.identifier`, Java's `Locale.toString()`).
+ */
 export const LANGUAGE_QUERIES = [
   "en", "es", "es-UY", "es_UY", "ES", "es-419", "pt", "pt-PT", "pt-BR", "pt_br", "fr-CA", "de-AT", "it-CH", "ru-RU",
   "ar-EG", "zh", "zh-CN", "zh-SG", "zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hans", "zh-Hant-CN", "zh-Hans-TW",
   "zh_Hant_HK", "yue", "yue-HK", "yue-CN", "yue-Hans", "cmn", "cmn-TW", "cmn-Hans-CN", "en-GB", "ja", "ja-JP", "ko",
-  "sr-Latn-RS", "nb", "*", "", "x-private", "e", "toolong",
+  "sr-Latn-RS", "nb", "*", "", "x-private", "e", "toolong", "zh-Hant_TW", "zh_TW_#Hant", "es_UY@calendar=gregorian",
 ];
-/** Codes asked of every lookup: in any case, units, market codes, and strings that are none. */
+/** Codes asked of every lookup: in any case (`uſd` is `USD` upper-cased), units, market codes, and strings that are none. */
 export const CODE_QUERIES = [
   "UYU", "usd", "Eur", "BRL", "ARS", "CNY", "CNH", "JPY", "KWD", "UI", "ui", "UP", "UR", "UYI", "GGP", "XAU", "XDR",
-  "HRK", "ZZZ", "", "UY", "UYUU", " UYU",
+  "HRK", "ZZZ", "", "UY", "UYUU", " UYU", "uſd",
 ];
 /** Tags whose names are asked for those codes, through the matching. */
 const ASKED = ["es-UY", "pt-PT", "zh-TW", "fr-CA", "ja", "", "*"];
@@ -191,7 +194,13 @@ export async function golden(t: Tables) {
     codes: Object.fromEntries(
       CODE_QUERIES.map((c) => [
         c,
-        { known: m.isKnownCurrency(c), symbol: m.currencySymbol(c), own: m.currencySymbol(c, "U$S"), places: m.currencyPlaces(c) },
+        {
+          known: m.isKnownCurrency(c),
+          symbol: m.currencySymbol(c),
+          blank: m.currencySymbol(c, ""),
+          own: m.currencySymbol(c, "U$S"),
+          places: m.currencyPlaces(c),
+        },
       ]),
     ),
   };

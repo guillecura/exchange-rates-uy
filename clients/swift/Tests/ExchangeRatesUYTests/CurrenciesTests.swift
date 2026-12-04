@@ -3,7 +3,7 @@ import XCTest
 
 /// The currencies are named, marked and placed as the JavaScript names, marks and places them: test/golden.json is
 /// what it answers (scripts/atlas.ts writes it beside the tables, and npm test fails when it is stale), and here the
-/// Swift client answers the same questions.
+/// Swift client's public functions of the same names (Money.swift) answer the same questions.
 final class CurrenciesTests: XCTestCase {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -24,27 +24,27 @@ final class CurrenciesTests: XCTestCase {
         let marks: [String: [Any]] = try table("marks")
         XCTAssertEqual(Set(Currencies.rows.keys), Set(marks.keys))
         for (code, expected) in marks {
-            XCTAssertEqual(Currencies.symbol(code), expected[0] as? String, code)
-            XCTAssertEqual(Currencies.places(code), expected[1] as? Int, code)
-            XCTAssertTrue(Currencies.isKnown(code), code)
+            XCTAssertEqual(currencySymbol(code), expected[0] as? String, code)
+            XCTAssertEqual(currencyPlaces(code), expected[1] as? Int, code)
+            XCTAssertTrue(isKnownCurrency(code), code)
         }
     }
 
     func testTheLanguageMatchedAlike() throws {
         let language: [String: String] = try table("language")
         XCTAssertFalse(language.isEmpty)
-        for (tag, expected) in language { XCTAssertEqual(Currencies.language(tag), expected, tag) }
+        for (tag, expected) in language { XCTAssertEqual(currencyLanguage(tag), expected, tag) }
     }
 
     func testEveryNameInEveryLanguage() throws {
         let names: [String: [String: String]] = try table("names")
         XCTAssertEqual(Set(names.keys), Set(Atlas.languages))
         for (lang, byCode) in names {
-            for (code, expected) in byCode { XCTAssertEqual(Currencies.name(code, in: lang), expected, "\(code) in \(lang)") }
+            for (code, expected) in byCode { XCTAssertEqual(currencyName(code, locale: lang), expected, "\(code) in \(lang)") }
         }
         let asked: [String: [String: String]] = try table("asked")
         for (tag, byCode) in asked {
-            for (code, expected) in byCode { XCTAssertEqual(Currencies.name(code, in: tag), expected, "\(code) in \(tag)") }
+            for (code, expected) in byCode { XCTAssertEqual(currencyName(code, locale: tag), expected, "\(code) in \(tag)") }
         }
     }
 
@@ -52,11 +52,28 @@ final class CurrenciesTests: XCTestCase {
         let codes: [String: [String: Any]] = try table("codes")
         XCTAssertFalse(codes.isEmpty)
         for (code, expected) in codes {
-            XCTAssertEqual(Currencies.isKnown(code), expected["known"] as? Bool, code)
-            XCTAssertEqual(Currencies.symbol(code), expected["symbol"] as? String, code)
-            XCTAssertEqual(Currencies.symbol(code, own: "U$S"), expected["own"] as? String, code)
-            XCTAssertEqual(Currencies.places(code), expected["places"] as? Int, code)
+            XCTAssertEqual(isKnownCurrency(code), expected["known"] as? Bool, code)
+            XCTAssertEqual(currencySymbol(code), expected["symbol"] as? String, code)
+            XCTAssertEqual(currencySymbol(code, override: ""), expected["blank"] as? String, code)
+            XCTAssertEqual(currencySymbol(code, override: "U$S"), expected["own"] as? String, code)
+            XCTAssertEqual(currencyPlaces(code), expected["places"] as? Int, code)
         }
+    }
+
+    /// What an app asks where it writes money, synchronously, with no client and no network.
+    func testWhatAnAppAsks() {
+        XCTAssertEqual(ExchangeRatesUY.currencyName("UYU", locale: "es-UY"), "peso uruguayo")
+        XCTAssertEqual(currencyName("usd", locale: "pt-PT"), "dólar americano", "any case, the nearest language")
+        XCTAssertEqual(currencyName("JPY", locale: "ja"), "Japanese yen", "a language locale-atlas has not: English")
+        XCTAssertEqual(currencyName("ZZZ", locale: "es"), "ZZZ")
+        XCTAssertEqual(currencySymbol("UYU"), "$")
+        XCTAssertEqual(currencySymbol("USD"), "US$")
+        XCTAssertEqual(currencySymbol("USD", override: "U$S"), "U$S", "a currency's own mark wins")
+        XCTAssertEqual(currencySymbol("USD", override: ""), "US$", "an empty one does not")
+        XCTAssertEqual(currencySymbol("zzz"), "zzz")
+        XCTAssertEqual(["UYU", "JPY", "KWD", "UI", "UP", "ZZZ"].map(currencyPlaces), [2, 0, 3, 0, 4, 2])
+        XCTAssertEqual(["UYU", "UI", "CNH", "usd", "ZZZ", ""].map(isKnownCurrency), [true, true, true, false, false, false])
+        XCTAssertEqual(["es_UY", "pt-PT", "zh-TW", "ko"].map(currencyLanguage), ["es", "pt-BR", "zh-Hant", "en"])
     }
 
     func testADirectClientsCurrencies() async throws {

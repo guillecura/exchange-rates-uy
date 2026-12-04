@@ -38,8 +38,11 @@ answer for a day is still the bank's last working day.
 
 A currency's name (ten languages, the nearest for another, else English), mark (the peso's `$`, `US$`, `R$`, `€`) and
 decimals come from locale-atlas, copied into the package: the same from the server's `/api/currencies?lang=` and every
-client's `currencies(lang)`, and `currencyName`, `currencySymbol` in `exchange-rates-uy/money`. Use those; don't build
-them again with the platform's `Intl` or `Locale`, which answer otherwise.
+client's `currencies(lang)`, and from five synchronous, offline lookups, `currencyName`, `currencySymbol` (a non-empty
+mark of the app's own wins), `currencyPlaces`, `isKnownCurrency` and `currencyLanguage`: in `exchange-rates-uy/money`,
+and under the same names in Swift (`import ExchangeRatesUY`; `currencyName("UYU", locale: "es-UY")`) and Kotlin
+(`import uy.exchangerates.currencyName`; `Money.currencyName` from Java). A formatter, list or widget calls those, with
+no client and no network; don't build them again with the platform's `Intl` or `Locale`, which answer otherwise.
 
 ## Rules
 

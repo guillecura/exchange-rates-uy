@@ -5,6 +5,7 @@ package uy.exchangerates
  * copied into the package by its scripts/atlas.ts), read as the package's `exchange-rates-uy/money` reads them
  * (`currencyLanguage`, `currencyName`, `currencySymbol`, `currencyPlaces`, `isKnownCurrency`), so the server and the
  * three clients answer alike: test/golden.json holds what the JavaScript answers, and the tests ask the same here.
+ * Apps ask them through the public functions of the same names (Money.kt).
  */
 internal object Currencies {
     class Row(val symbol: String, val places: Int, val region: String)
