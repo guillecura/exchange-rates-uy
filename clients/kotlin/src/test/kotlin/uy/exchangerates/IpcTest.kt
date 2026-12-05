@@ -62,6 +62,7 @@ class IpcTest {
                     "ipcBetween" -> ipcBetween(file, arg("from")!!, arg("to"))
                     "ipcFactor" -> ipcFactor(file, arg("from")!!, arg("to"))
                     "adjustBy" -> adjustBy(file, args.getValue("amount").jsonPrimitive.double, arg("from")!!, arg("to"))
+                    "uiAhead" -> uiAhead(file, json.decodeFromJsonElement<List<UiDay>>(args.getValue("days")))
                     else -> fail("$what: no such function")
                 }
             }
@@ -86,7 +87,16 @@ class IpcTest {
                         is List<*> -> {
                             val expected = answer.jsonArray
                             assertEquals(expected.size, got.size, what)
-                            expected.zip(got).forEach { (e, m) -> sameMonth(e.jsonObject, m as IpcMonth, what) }
+                            expected.zip(got).forEach { (e, m) ->
+                                when (m) {
+                                    is IpcMonth -> sameMonth(e.jsonObject, m, what)
+                                    is UiDay -> {
+                                        assertEquals(e.jsonObject.getValue("day").jsonPrimitive.content, m.day, what)
+                                        same(e.jsonObject["value"], m.value, "$what ${m.day}")
+                                    }
+                                    else -> fail("$what: $m")
+                                }
+                            }
                         }
                         else -> fail("$what: $got")
                     }
@@ -94,6 +104,17 @@ class IpcTest {
                 else -> fail("$what: an error the test does not know")
             }
         }
+    }
+
+    @Test fun uiAheadAnswersTheBanksDays() {
+        val file = json.decodeFromString<IpcFile>(File("../../data/ipc.json").readText())
+        val rows = Json.parseToJsonElement(File("../../test/ui-bcu.json").readText()).jsonArray.map { it.jsonArray }
+        val bank = rows.associate { it[0].jsonPrimitive.content to it[1].jsonPrimitive.double }
+        val ahead = uiAhead(file, listOf(UiDay(rows[0][0].jsonPrimitive.content, rows[0][1].jsonPrimitive.double)))
+        assertEquals(3254, ahead.count { it.day in bank })
+        ahead.filter { it.day in bank }.forEach { assertEquals(bank.getValue(it.day), it.value, it.day) }
+        assertFailsWith<IllegalArgumentException> { uiAhead(file, listOf(UiDay("2026-02-29", 6.5))) }
+        assertEquals(emptyList(), uiAhead(file, listOf(UiDay("2026-11-04", 6.5))))
     }
 
     @Test fun theGoldensFiles() {

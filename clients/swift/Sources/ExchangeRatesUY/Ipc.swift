@@ -64,6 +64,56 @@ public func adjustBy(_ file: IpcFile, _ amount: Double, from: String, to: String
     return Adjustment(amount: amount, from: from, to: t, base: file.base, factor: factor, inflation: (factor - 1) * 100, result: amount * factor)
 }
 
+/// A day of the Unidad Indexada: its value in pesos, four decimals as the bank publishes it.
+public struct UiDay: Codable, Equatable, Sendable {
+    public let day: String
+    public let value: Double
+
+    public init(day: String, value: Double) {
+        self.day = day
+        self.value = value
+    }
+}
+
+/// The Unidad Indexada of the days INE's IPC already settles, after the bank's last (`days`, its UI, a day per entry in
+/// any order). The rule is the law's (Ley 17.761) as INE applies it: from the 6th of a month to the 5th of the next, the
+/// UI moves by the IPC's monthly change of the month before, compounded day by day from the 5th's value and rounded to
+/// four decimals as the bank publishes it: the 5th of `m` plus `k` days is `UI(5th) × (1 + monthly / 100)^(k / N)`, `N`
+/// the days from that 5th to the next. `monthly` is INE's change as the file has it (two decimals), not the indices'
+/// ratio, and each period starts from the last one's 5th, rounded.
+///
+/// It starts from the latest 5th in `days` and answers only the days after the last of `days`, oldest first, while the
+/// file has the month each period needs: none when `days` has no 5th or the file lacks the month of the period after
+/// the last day. A day not written `YYYY-MM-DD`, or a value not above zero, is a 400.
+public func uiAhead(_ file: IpcFile, _ days: [UiDay]) throws -> [UiDay] {
+    var known: [String: Double] = [:]
+    var last = ""
+    for d in days {
+        guard IpcFile.isDay(d.day) else { throw RatesError(status: 400, message: "a day is YYYY-MM-DD") }
+        guard d.value.isFinite, d.value > 0 else { throw RatesError(status: 400, message: "a UI is a number above zero") }
+        known[d.day] = d.value
+        if d.day > last { last = d.day }
+    }
+    guard let fifth = known.keys.filter({ $0.hasSuffix("-05") }).max(), var start = known[fifth] else { return [] }
+    var month = String(fifth.prefix(7))
+    var out: [UiDay] = []
+    while true {
+        let entry = file.months[IpcFile.shift(month, -1)]
+        guard let e = entry, e.count > 1, let monthly = e[1], monthly > -100 else { return out }
+        let n = IpcFile.days(month), next = IpcFile.shift(month, 1)
+        let step = IpcFile.root(1 + monthly / 100, n)
+        var factor = 1.0
+        for k in 1...n {
+            factor *= step
+            let value = (start * factor * 1e4).rounded() / 1e4
+            let day = k <= n - 5 ? month + (k + 5 < 10 ? "-0" : "-") + String(k + 5) : next + "-0" + String(k - n + 5)
+            if day > last { out.append(UiDay(day: day, value: value)) }
+            if k == n { start = value }
+        }
+        month = next
+    }
+}
+
 extension IpcFile {
     static let fieldNames = ["index", "monthly", "yearToDate", "twelveMonths"]
 
@@ -96,6 +146,36 @@ extension IpcFile {
 
     /// `month` moved by `by` months.
     static func shift(_ month: String, _ by: Int) -> String { self.month(count(month) + by) }
+
+    /// How many days `month` has.
+    static func days(_ month: String) -> Int {
+        let n = count(month), y = n / 12, m = n % 12 + 1
+        if m == 2 { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) ? 29 : 28 }
+        return [4, 6, 9, 11].contains(m) ? 30 : 31
+    }
+
+    /// Whether `day` is written `YYYY-MM-DD` (ASCII digits) and is in the calendar.
+    static func isDay(_ day: String) -> Bool {
+        let b = Array(day.utf8)
+        guard b.count == 10, b[7] == UInt8(ascii: "-"), (48...57).contains(b[8]), (48...57).contains(b[9]),
+              isMonth(String(decoding: b[0..<7], as: UTF8.self)) else { return false }
+        let d = Int(b[8] - 48) * 10 + Int(b[9] - 48)
+        return d >= 1 && d <= days(String(decoding: b[0..<7], as: UTF8.self))
+    }
+
+    /// The `n`th root of `r` (above zero): Newton's steps from 1 with `+ - * /` alone, so every platform answers the
+    /// same double, which a platform's `pow` does not promise.
+    static func root(_ r: Double, _ n: Int) -> Double {
+        var y = 1.0
+        for _ in 0..<64 {
+            var p = 1.0
+            for _ in 1..<n { p *= y }
+            let next = y + (r / p - y) / Double(n)
+            if next == y { break }
+            y = next
+        }
+        return y
+    }
 
     /// A month's entry, or a 404 for a month the file does not have (before `ipcFrom`, or past `to`).
     static func entry(_ file: IpcFile, _ month: String) throws -> [Double?] {

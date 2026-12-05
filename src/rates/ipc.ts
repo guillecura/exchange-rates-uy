@@ -181,6 +181,86 @@ export function adjustBy(file: IpcFile, amount: number, from: string, to?: strin
   return { amount, from, to: t, base: file.base, factor, inflation: (factor - 1) * 100, result: amount * factor };
 }
 
+/** A day of the Unidad Indexada: its value in pesos, four decimals as the bank publishes it. */
+export interface UiDay {
+  day: string;
+  value: number;
+}
+
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+/** How many days `month` has. */
+const daysIn = (month: string) => {
+  const y = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  if (m === 2) return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28;
+  return m === 4 || m === 6 || m === 9 || m === 11 ? 30 : 31;
+};
+
+/**
+ * The `n`th root of `r` (above zero): Newton's steps from 1 with `+ - * /` alone, so every platform answers the same
+ * double, which a platform's `pow` does not promise.
+ */
+function root(r: number, n: number): number {
+  let y = 1;
+  for (let i = 0; i < 64; i += 1) {
+    let p = 1;
+    for (let j = 1; j < n; j += 1) p *= y;
+    const next = y + (r / p - y) / n;
+    if (next === y) break;
+    y = next;
+  }
+  return y;
+}
+
+/**
+ * The Unidad Indexada of the days INE's IPC already settles, after the bank's last (`days`, its UI, a day per entry in
+ * any order). The rule is the law's (Ley 17.761) as INE applies it: from the 6th of a month to the 5th of the next, the
+ * UI moves by the IPC's monthly change of the month before, compounded day by day from the 5th's value and rounded to
+ * four decimals as the bank publishes it: the 5th of `m` plus `k` days is `UI(5th) × (1 + monthly / 100)^(k / N)`, `N`
+ * the days from that 5th to the next. `monthly` is INE's change as the file has it (two decimals), not the indices'
+ * ratio, and each period starts from the last one's 5th, rounded.
+ *
+ * It starts from the latest 5th in `days` and answers only the days after the last of `days`, oldest first, while the
+ * file has the month each period needs: none when `days` has no 5th or the file lacks the month of the period after
+ * the last day. A day not written `YYYY-MM-DD`, or a value not above zero, is a RangeError.
+ */
+export function uiAhead(file: IpcFile, days: UiDay[]): UiDay[] {
+  const known = new Map<string, number>();
+  let last = "";
+  for (const d of days) {
+    if (typeof d?.day !== "string" || !DAY.test(d.day) || Number(d.day.slice(8)) > daysIn(d.day)) {
+      throw new RangeError("a day is YYYY-MM-DD");
+    }
+    if (typeof d.value !== "number" || !Number.isFinite(d.value) || d.value <= 0) throw new RangeError("a UI is a number above zero");
+    known.set(d.day, d.value);
+    if (d.day > last) last = d.day;
+  }
+  let fifth = "";
+  for (const day of known.keys()) if (day.endsWith("-05") && day > fifth) fifth = day;
+  const out: UiDay[] = [];
+  if (!fifth) return out;
+  let month = fifth.slice(0, 7);
+  let start = known.get(fifth)!;
+  for (;;) {
+    const before = shiftMonth(month, -1);
+    const monthly = Object.hasOwn(file.months, before) ? file.months[before]?.[1] : undefined;
+    if (typeof monthly !== "number" || !(monthly > -100)) return out;
+    const n = daysIn(month);
+    const next = shiftMonth(month, 1);
+    const step = root(1 + monthly / 100, n);
+    let factor = 1;
+    for (let k = 1; k <= n; k += 1) {
+      factor *= step;
+      const value = Math.round(start * factor * 1e4) / 1e4;
+      const day = k <= n - 5 ? `${month}-${String(k + 5).padStart(2, "0")}` : `${next}-0${k - n + 5}`;
+      if (day > last) out.push({ day, value });
+      if (k === n) start = value;
+    }
+    month = next;
+  }
+}
+
 /**
  * The file as read: the file, or why there is none. `absent` is every source answering that it does not have it (404);
  * `failed` is any other trouble (a timeout, a 5xx, a body that is not a plausible file), worth asking again.

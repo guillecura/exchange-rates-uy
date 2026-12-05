@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRatesClient, RatesError } from "../src/client.ts";
 import {
-  IPC_FROM, adjustBy, floatingIpcUrls, forgetIpc, ipcBetween, ipcDue, ipcFactor, ipcFile, ipcOn, ipcUrls, plausibleIpc,
+  IPC_FROM, adjustBy, floatingIpcUrls, forgetIpc, ipcBetween, ipcDue, ipcFactor, ipcFile, ipcOn, ipcUrls, plausibleIpc, uiAhead,
   type IpcFile,
 } from "../src/index.ts";
 import { shiftMonth } from "../src/rates/ipc.ts";
-import { goldenCases, slice, type GoldenCase, type GoldenFiles } from "./ipc-golden.ts";
+import { BANK_UI, goldenCases, slice, type GoldenCase, type GoldenFiles } from "./ipc-golden.ts";
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
 const DATA = read("data/ipc.json") as IpcFile;
@@ -214,17 +214,61 @@ test("data/ipc.json: INE's series, plausible, 2022-10 is 100, INE's changes as p
   }
 });
 
-test("test/ipc-golden.json: what the helpers answer to its two frozen files, which Swift and Kotlin must answer alike", () => {
+test("test/ipc-golden.json: what the helpers answer to its three frozen files, which Swift and Kotlin must answer alike", () => {
   const golden = read("test/ipc-golden.json") as { files: GoldenFiles; cases: GoldenCase[] };
   assert.equal(golden.files.early.from, "1937-07");
   assert.equal(golden.files.early.to, "1939-12");
   assert.equal(golden.files.recent.from, "2019-01");
   assert.ok(plausibleIpc(golden.files.recent));
   assert.deepEqual(golden.files.early, slice(golden.files.early, "1937-07", "1939-12"), "contiguous");
+  assert.deepEqual([golden.files.leap.from, golden.files.leap.to], ["2024-01", "2024-02"]);
   assert.deepEqual(golden.cases, goldenCases(golden.files), "node scripts/ipc.ts --golden writes it again");
-  for (const kind of ["ipcOn", "ipcBetween", "ipcFactor", "adjustBy"]) {
+  for (const kind of ["ipcOn", "ipcBetween", "ipcFactor", "adjustBy", "uiAhead"]) {
     assert.ok(golden.cases.some((c) => c.fn === kind && c.answer !== undefined), kind);
     assert.ok(golden.cases.some((c) => c.fn === kind && c.error === "range"), `${kind}: range`);
-    assert.ok(golden.cases.some((c) => c.fn === kind && c.error === "404"), `${kind}: 404`);
+    if (kind !== "uiAhead") assert.ok(golden.cases.some((c) => c.fn === kind && c.error === "404"), `${kind}: 404`);
   }
+  assert.ok(golden.cases.some((c) => c.fn === "uiAhead" && Array.isArray(c.answer) && c.answer.length === 0), "uiAhead: none");
+});
+
+test("uiAhead: every UI the bank published from 2018-01-06 to 2026-12-04, from each month's 5th, and from the first 5th on", () => {
+  const bank = new Map(BANK_UI.map((d) => [d.day, d.value]));
+  let compared = 0;
+  for (const fifth of BANK_UI.filter((d) => d.day.endsWith("-05"))) {
+    const ahead = uiAhead(DATA, [fifth]);
+    const period = ahead.slice(0, ahead.findIndex((d) => d.day.endsWith("-05")) + 1);
+    assert.ok(period.length >= 28, fifth.day);
+    for (const { day, value } of period) {
+      if (!bank.has(day)) continue;
+      assert.equal(value, bank.get(day), day);
+      compared += 1;
+    }
+  }
+  assert.equal(compared, 3254, "every day but the first 5th's");
+  const chained = uiAhead(DATA, [BANK_UI[0]!]);
+  assert.equal(chained.filter((d) => bank.has(d.day) && bank.get(d.day) === d.value).length, 3254, "each period from the last one's 5th, computed");
+  assert.equal(chained.at(-1)?.day, `${shiftMonth(DATA.to, 2)}-05`, "until the file's last month is spent");
+});
+
+test("uiAhead: only the days after the bank's last, oldest first; none without a 5th or the month needed; malformed days refused", () => {
+  const f = made("2026-11");
+  const days = [{ day: "2026-11-05", value: 6.5 }, { day: "2026-11-20", value: 6.6 }, { day: "2026-11-10", value: 6.55 }];
+  const ahead = uiAhead(f, days);
+  assert.equal(ahead[0]?.day, "2026-11-21");
+  assert.equal(ahead.at(-1)?.day, "2027-01-05");
+  assert.equal(ahead.length, 46);
+  assert.deepEqual(ahead.map((d) => d.day), [...ahead.map((d) => d.day)].sort(), "oldest first");
+  assert.equal(ahead.find((d) => d.day === "2026-12-05")?.value, Math.round(6.5 * 1.005 * 1e4) / 1e4, "the next 5th: one month's change");
+  assert.deepEqual(uiAhead(f, [...days].reverse()), ahead, "in any order");
+  assert.deepEqual(uiAhead(f, [{ day: "2026-11-04", value: 6.5 }]), [], "no 5th");
+  assert.deepEqual(uiAhead(f, []), []);
+  assert.deepEqual(uiAhead(made("2026-09"), days), [], "the file lacks 2026-10, which the period after 2026-11-20 needs");
+  assert.deepEqual(uiAhead(made("2026-11", "2022-01", null), days), [], "INE gave no monthly change");
+  for (const day of ["2026-11-5", "2026-02-29", "2026-11-31", "2026-13-05", "2026/11/05", "", "2026-11-05T00:00:00Z"]) {
+    assert.throws(() => uiAhead(f, [...days, { day, value: 6.5 }]), RangeError, day);
+  }
+  for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => uiAhead(f, [{ day: "2026-11-05", value }]), RangeError, String(value));
+  }
+  assert.equal(uiAhead(f, [{ day: "2024-02-05", value: 6 }]).find((d) => d.day === "2024-02-29")?.day, "2024-02-29", "a leap year's February");
 });

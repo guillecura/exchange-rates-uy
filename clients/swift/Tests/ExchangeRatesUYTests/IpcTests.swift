@@ -26,6 +26,7 @@ final class IpcTests: XCTestCase {
             let from: String?
             let to: String?
             let amount: Double?
+            let days: [UiDay]?
         }
 
         struct Case: Decodable {
@@ -64,7 +65,7 @@ final class IpcTests: XCTestCase {
 
     func testEveryGoldenCase() throws {
         let golden = try JSONDecoder().decode(Golden.self, from: Self.read("test/ipc-golden.json"))
-        XCTAssertEqual(Set(golden.files.keys), ["early", "recent"])
+        XCTAssertEqual(Set(golden.files.keys), ["early", "recent", "leap"])
         XCTAssertGreaterThan(golden.cases.count, 20)
         for (i, c) in golden.cases.enumerated() {
             let what = "case \(i) \(c.fn)(\(c.file), \(c.args))"
@@ -89,6 +90,15 @@ final class IpcTests: XCTestCase {
                     for (key, v) in [("amount", got.amount), ("factor", got.factor), ("inflation", got.inflation), ("result", got.result)] {
                         same(v, o[key], "\(what) \(key)")
                     }
+                case "uiAhead":
+                    let got = try uiAhead(file, try XCTUnwrap(c.args.days, what))
+                    guard case .array(let want)? = c.answer else { XCTFail(what); continue }
+                    XCTAssertEqual(got.count, want.count, what)
+                    for (g, w) in zip(got, want) {
+                        guard case .object(let o) = w else { XCTFail(what); continue }
+                        XCTAssertEqual(.string(g.day), o["day"], what)
+                        same(g.value, o["value"], "\(what) \(g.day)")
+                    }
                 default:
                     XCTFail("no such function: \(what)")
                 }
@@ -97,6 +107,19 @@ final class IpcTests: XCTestCase {
                 XCTAssertEqual(c.error, e.status == 400 ? "range" : String(e.status), "\(what): \(e.message)")
             }
         }
+    }
+
+    /// Every UI the bank published from 2018-01-06 to 2026-12-04 (test/ui-bcu.json), from its first 5th on.
+    func testUiAheadAnswersTheBanksDays() throws {
+        let file = try JSONDecoder().decode(IpcFile.self, from: Self.read("data/ipc.json"))
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Self.read("test/ui-bcu.json")) as? [[Any]])
+        let bank = Dictionary(rows.map { ($0[0] as! String, ($0[1] as! NSNumber).doubleValue) }, uniquingKeysWith: { a, _ in a })
+        let first = UiDay(day: rows[0][0] as! String, value: (rows[0][1] as! NSNumber).doubleValue)
+        let ahead = try uiAhead(file, [first])
+        XCTAssertEqual(ahead.filter { bank[$0.day] != nil }.count, 3254)
+        for d in ahead where bank[d.day] != nil { XCTAssertEqual(d.value, bank[d.day], d.day) }
+        XCTAssertThrowsError(try uiAhead(file, [UiDay(day: "2026-02-29", value: 6.5)]))
+        XCTAssertEqual(try uiAhead(file, [UiDay(day: "2026-11-04", value: 6.5)]), [])
     }
 
     /// The package's own file, as the client decodes it: plausible, and INE's figures as INE published them.

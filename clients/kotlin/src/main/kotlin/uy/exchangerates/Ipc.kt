@@ -143,6 +143,81 @@ fun adjustBy(file: IpcFile, amount: Double, from: String, to: String? = null): A
     return Adjustment(amount, from, t, file.base, factor, (factor - 1) * 100, amount * factor)
 }
 
+/** A day of the Unidad Indexada: its value in pesos, four decimals as the bank publishes it. */
+@Serializable
+data class UiDay(val day: String, val value: Double)
+
+private val DAY = Regex("""^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$""")
+
+/** How many days [month] has. */
+private fun daysIn(month: String): Int {
+    val y = month.substring(0, 4).toInt()
+    return when (month.substring(5, 7).toInt()) {
+        2 -> if (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
+    }
+}
+
+/**
+ * The [n]th root of [r] (above zero): Newton's steps from 1 with `+ - * /` alone, so every platform answers the same
+ * double, which a platform's `pow` does not promise.
+ */
+private fun root(r: Double, n: Int): Double {
+    var y = 1.0
+    repeat(64) {
+        var p = 1.0
+        for (j in 1 until n) p *= y
+        val next = y + (r / p - y) / n
+        if (next == y) return y
+        y = next
+    }
+    return y
+}
+
+/**
+ * The Unidad Indexada of the days INE's IPC already settles, after the bank's last ([days], its UI, a day per entry in
+ * any order). The rule is the law's (Ley 17.761) as INE applies it: from the 6th of a month to the 5th of the next, the
+ * UI moves by the IPC's monthly change of the month before, compounded day by day from the 5th's value and rounded to
+ * four decimals as the bank publishes it: the 5th of `m` plus `k` days is `UI(5th) × (1 + monthly / 100)^(k / N)`, `N`
+ * the days from that 5th to the next. `monthly` is INE's change as the file has it (two decimals), not the indices'
+ * ratio, and each period starts from the last one's 5th, rounded.
+ *
+ * It starts from the latest 5th in [days] and answers only the days after the last of [days], oldest first, while the
+ * file has the month each period needs: none when [days] has no 5th or the file lacks the month of the period after
+ * the last day. A day not written `YYYY-MM-DD`, or a value not above zero, is an [IllegalArgumentException].
+ */
+fun uiAhead(file: IpcFile, days: List<UiDay>): List<UiDay> {
+    val known = HashMap<String, Double>()
+    var last = ""
+    for (d in days) {
+        require(DAY.matches(d.day) && d.day.substring(8).toInt() <= daysIn(d.day)) { "a day is YYYY-MM-DD" }
+        require(d.value.isFinite() && d.value > 0) { "a UI is a number above zero" }
+        known[d.day] = d.value
+        if (d.day > last) last = d.day
+    }
+    val fifth = known.keys.filter { it.endsWith("-05") }.maxOrNull() ?: return emptyList()
+    var start = known.getValue(fifth)
+    var month = fifth.substring(0, 7)
+    val out = ArrayList<UiDay>()
+    while (true) {
+        val monthly = file.months[shiftMonth(month, -1)]?.getOrNull(1)
+        if (monthly == null || !(monthly > -100)) return out
+        val n = daysIn(month)
+        val next = shiftMonth(month, 1)
+        val step = root(1 + monthly / 100, n)
+        var factor = 1.0
+        for (k in 1..n) {
+            factor *= step
+            val value = Math.round(start * factor * 1e4) / 1e4
+            val day = if (k <= n - 5) "$month-${(k + 5).toString().padStart(2, '0')}" else "$next-0${k - n + 5}"
+            if (day > last) out.add(UiDay(day, value))
+            if (k == n) start = value
+        }
+        month = next
+    }
+}
+
 /**
  * The IPC's file as the client reads it, kept: the newest release's on jsDelivr (`@2`), then the repository's `main`
  * when that one failed, is not plausible or lags (its `to` is before [ipcDue]), the newer of the two when both lag; this

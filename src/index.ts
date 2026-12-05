@@ -47,8 +47,8 @@ export {
   marketTable, pastMarketTable, plausibleTable, type MarketMonth, type MarketSource, type MarketTable, type PastMarketOptions,
 } from "./rates/market.ts";
 export {
-  IPC_FROM, adjustBy, floatingIpcUrls, forgetIpc, ipcBetween, ipcDue, ipcFactor, ipcFile, ipcOn, ipcUrls, plausibleIpc,
-  type Adjustment, type Ipc, type IpcEntry, type IpcFile, type IpcMonth, type IpcRead,
+  IPC_FROM, adjustBy, floatingIpcUrls, forgetIpc, ipcBetween, ipcDue, ipcFactor, ipcFile, ipcOn, ipcUrls, plausibleIpc, uiAhead,
+  type Adjustment, type Ipc, type IpcEntry, type IpcFile, type IpcMonth, type IpcRead, type UiDay,
 } from "./rates/ipc.ts";
 /** This package's version: the market's archive is read as this version shipped it. */
 export { VERSION } from "./version.ts";

@@ -289,7 +289,7 @@ export async function run({ revise = false } = {}): Promise<{ to: string; added:
 }
 
 /**
- * test/ipc-golden.json: two stretches of the file, frozen in it, and what the JavaScript helpers answer to each call
+ * test/ipc-golden.json: three stretches of the file, frozen in it, and what the JavaScript helpers answer to each call
  * `test/ipc-golden.ts` asks of them, which the Swift and Kotlin tests ask their own and must answer alike, to the bit.
  * Written as this file is, a month per line, and a call per line.
  */
@@ -297,7 +297,7 @@ export async function golden(file: IpcFile): Promise<string> {
   const { golden } = await import("../test/ipc-golden.ts");
   const { files, cases } = golden(file as unknown as Parameters<typeof golden>[0]);
   const nested = (f: unknown) => format(f as IpcFile).trimEnd().replaceAll("\n", "\n    ");
-  return `{\n  "files": {\n    "early": ${nested(files.early)},\n    "recent": ${nested(files.recent)}\n  },\n  "cases": [\n${
+  return `{\n  "files": {\n    "early": ${nested(files.early)},\n    "recent": ${nested(files.recent)},\n    "leap": ${nested(files.leap)}\n  },\n  "cases": [\n${
     cases.map((c) => `    ${JSON.stringify(c)}`).join(",\n")
   }\n  ]\n}\n`;
 }
