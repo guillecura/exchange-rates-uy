@@ -319,7 +319,7 @@ currencySymbol("USD")                                      // "US$": no client, 
 
 ```kotlin
 // settings.gradle.kts: repositories { maven("https://jitpack.io") }
-// build.gradle.kts:    implementation("com.github.guillecura:exchange-rates-uy:v2.4.0")
+// build.gradle.kts:    implementation("com.github.guillecura:exchange-rates-uy:v2.5.0")
 import uy.exchangerates.RatesClient
 import uy.exchangerates.currencyName
 
