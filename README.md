@@ -449,7 +449,7 @@ cd clients/kotlin && ./gradlew test   # the Kotlin client (JDK 17)
 npm run ipc                           # INE's months not kept yet, into data/ipc.json
 ```
 
-The IPC is INE's spreadsheet, read by [`scripts/ipc.ts`](scripts/ipc.ts) (no dependency: the workbook is a ZIP of XML) into [`data/ipc.json`](data/ipc.json). It writes nothing when the sheet is not what it was (its titles, its header, its footer), a month is missing, October 2022 is not 100, one of INE's changes is more than 0.01 points from what the index says, the newest month is not last month or the one before, or a month already kept now reads otherwise: then it names the months and fails, and `npm run ipc -- --revise` takes INE's revision. `npm run ipc -- --golden` writes [`test/ipc-golden.json`](test/ipc-golden.json), what the JavaScript answers, which the Swift and Kotlin tests ask their own.
+The IPC is INE's spreadsheet, read by [`scripts/ipc.ts`](scripts/ipc.ts) (no dependency: the workbook is a ZIP of XML) into [`data/ipc.json`](data/ipc.json). It writes nothing when the sheet is not what it was (its titles, its header, its footer), a month is missing, October 2022 is not 100, one of INE's changes is more than 0.01 points from what the index says, the newest month is not last month or the one before, or a month already kept now reads otherwise: then it names the months and fails, and `npm run ipc -- --revise` takes INE's revision. `npm run ipc -- --golden` writes [`test/ipc-golden.json`](test/ipc-golden.json), what the JavaScript answers (`uiAhead`'s calls on the bank's days in [`test/ui-bcu.json`](test/ui-bcu.json) among them), which the Swift and Kotlin tests ask their own.
 
 The currencies' names, marks and decimals are [locale-atlas](https://github.com/guillecura/locale-atlas)'s, a devDependency that [`scripts/atlas.ts`](scripts/atlas.ts) copies into the package: [`src/rates/atlas.ts`](src/rates/atlas.ts), the Swift and Kotlin clients' `Atlas` files (the same tables, as the same strings), and [`test/golden.json`](test/golden.json), what the JavaScript answers, which the Swift and Kotlin tests ask their own. After `npm update locale-atlas`, `node scripts/atlas.ts` copies it again; `npm test` fails when a copy is not the locale-atlas package-lock.json installs.
 
@@ -528,6 +528,8 @@ The arithmetic is the index's and nothing else, the same doubles in JavaScript, 
   const ui = await rates.history("UI/UYU", { from: "2025-03-10", to: "2026-11-20" });
   const factor = ui.at(-1)!.buy / ui[0].buy;   // 2026-11-20's pesos per 2025-03-10's
   ```
+
+  Past the bank's last day, the IPC already settles the UI up to a month ahead: `uiAhead` (below).
 - **The real dollar**: the official dollar in one month's pesos is each month's rate divided by the IPC factor from that month to the month of the rate.
 
   ```ts
@@ -551,12 +553,44 @@ if (typeof file === "object") {
 }
 ```
 
+### The UI ahead of the bank
+
+The bank publishes the Unidad Indexada a day at a time, but INE's IPC settles it before: from the 6th of a month to the 5th of the next, the UI moves by the IPC's monthly change of the month before (Ley 17.761, as INE applies it), compounded day by day from the 5th's figure and rounded to four decimals as the bank publishes it. The 5th of a month plus `k` days is
+
+```text
+UI(5th + k days) = round4( UI(5th) × (1 + monthly / 100) ^ (k / N) )    N: the days from that 5th to the next
+```
+
+where `monthly` is the second field of the month before's entry in `data/ipc.json`: INE's change as published, two decimals, not the ratio of the indices, which misses the bank's figure about half the time. Each period starts from the last one's 5th as computed (rounded), and it goes on while the file has the month the period needs. Computed so, it gives every UI the bank published from 2018-01-06 to 2026-12-04 ([`test/ui-bcu.json`](test/ui-bcu.json)), to the last decimal.
+
+`uiAhead(file, days)` answers those days: `days` is the bank's UI (`{ day, value }`, a day per entry, in any order), and it starts from the latest 5th among them and answers only the days after the last one, oldest first. It answers none when `days` has no 5th, or when the file lacks the month the period after the last day needs (INE publishes a month in the first days of the next, so from the 6th the UI is known until the next month's 5th). A day not written `YYYY-MM-DD`, or one not in the calendar, is a `RangeError` (in Swift a `RatesError` 400, in Kotlin an `IllegalArgumentException`), and so is a value not above zero. The arithmetic is `+ - * /` alone (the root by Newton's steps, not a platform's `pow`), so JavaScript, Swift and Kotlin answer the same doubles, which `test/ipc-golden.json` asks of all three.
+
+```ts
+import { ipcFile, uiAhead } from "exchange-rates-uy";
+
+const file = await ipcFile();
+const ui = await rates.history("UI/UYU", { from: "2026-11-01" });             // to 2026-12-04
+if (typeof file === "object") {
+  uiAhead(file, ui.map(({ day, buy }) => ({ day, value: buy })));             // [{ day: "2026-12-05", value: 6.7291 }, …, { day: "2027-01-05", value: 6.7493 }]
+}
+```
+
+```swift
+let ui = try await rates.history("UI/UYU", from: "2026-11-01")
+let ahead = try uiAhead(file, ui.map { UiDay(day: $0.day, value: $0.buy) })   // file: data/ipc.json, decoded as IpcFile
+```
+
+```kotlin
+val ui = rates.history("UI/UYU", from = "2026-11-01")
+val ahead = uiAhead(file, ui.map { UiDay(it.day, it.buy) })                    // file: data/ipc.json, decoded as IpcFile
+```
+
 ## Credits
 
 This package reads Banco Central del Uruguay and ExchangeRate-API on its reader's behalf and holds no licence for them: whoever runs it, a server or an app, answers for following their terms (ExchangeRate-API's include the credit below and not handing its figures on, which is why the server does not read it). The IPC it ships itself: INE's public series, copied unchanged but for rounding the changes, with INE named as its source.
 
 - Official rates: [Banco Central del Uruguay](https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx).
-- Inflation (IPC): [Instituto Nacional de Estadística](https://www.gub.uy/instituto-nacional-estadistica/indice-precios-consumo).
+- Inflation (IPC), and the UI `uiAhead` computes from it: [Instituto Nacional de Estadística](https://www.gub.uy/instituto-nacional-estadistica/indice-precios-consumo).
 - Market rates: [Rates By Exchange Rate API](https://www.exchangerate-api.com). Their open endpoint asks for this credit beside their figures, on every page or screen that shows them, and the public page shows it: keep it in any app that shows the market.
 - The market's past days: this package's archive, public domain (CC0); a `past` day's `credit` points here.
 - The currencies' names, marks and decimals: [locale-atlas](https://github.com/guillecura/locale-atlas) (MIT), copied into the package.

@@ -46,9 +46,13 @@ month each month) and every client reads it itself, with a server or without one
 - `ipcHistory({ from?, to? })`: month by month, both included (the 12 months up to the newest by default).
 - `adjust({ amount, from, to? })`: an amount of `from`'s pesos in `to`'s (the newest by default): `factor` (the index
   of `to` over `from`'s), `inflation` (`(factor - 1) * 100`) and `result` (`amount * factor`).
+- `uiAhead(file, days)`: the Unidad Indexada of the days the IPC already settles past the bank's last (`days`: the
+  bank's UI as `{ day, value }`, a 5th among them), oldest first; none when there is no 5th or the file lacks the
+  month needed. From the 6th of a month to the 5th of the next the UI moves by the month before's `monthly` (INE's
+  change, two decimals), compounded daily from the 5th and rounded to four decimals (Ley 17.761).
 - Swift: `ipc(month:)`, `ipcHistory(from:to:)`, `adjust(_:from:to:)`. Kotlin: `ipc(month)`, `ipcHistory(from, to)`,
-  `adjust(amount, from, to)`. Without a client: `ipcFile`, `ipcOn`, `ipcBetween`, `ipcFactor`, `adjustBy` from
-  `exchange-rates-uy`.
+  `adjust(amount, from, to)`. Without a client: `ipcFile`, `ipcOn`, `ipcBetween`, `ipcFactor`, `adjustBy`, `uiAhead`
+  from `exchange-rates-uy`; Swift and Kotlin have `uiAhead` and `UiDay` too.
 
 For a month's official inflation show `ipc`'s changes (INE's own); `adjust`'s `inflation` is the index's ratio and may
 differ in the second decimal. Amounts before March 1993 were nuevos pesos and before July 1975 old pesos (a thousand to
