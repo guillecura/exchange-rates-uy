@@ -9,7 +9,8 @@
  *
  * The copies matter: the server and every client read the market's archive at their own version
  * (`exchange-rates-uy@<version>` on npm, the tag `v<version>` on GitHub), so each must say the version it ships in.
- * `test/version.test.ts` fails when any of them disagrees with package.json.
+ * The README names it in full wherever it shows the package's address (`exchange-rates-uy@2.5.0`, never a floating
+ * `@2`). `test/version.test.ts` fails when any of them disagrees with package.json.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -24,15 +25,23 @@ export const COPIES: readonly { file: string; pattern: RegExp }[] = [
   { file: "clients/kotlin/src/main/kotlin/uy/exchangerates/Version.kt", pattern: /const val PACKAGE_VERSION = "([^"]+)"/ },
   { file: "clients/kotlin/build.gradle.kts", pattern: /^version = "([^"]+)"/m },
   { file: "Package.swift", pattern: /exchange-rates-uy", from: "([^"]+)"/ },
-  { file: "README.md", pattern: /exchange-rates-uy:v([0-9][0-9A-Za-z.-]*)/ },
+  { file: "README.md", pattern: /exchange-rates-uy(?::v|@)([0-9][0-9A-Za-z.-]*)/ },
 ];
 
 /** package.json's version. */
 export const packageVersion = (): string => (JSON.parse(readFileSync(new URL("package.json", ROOT), "utf8")) as { version: string }).version;
 
-/** The version each copy says, by file (null where the pattern is not found). */
+/** The pattern at every place it matches, not only the first. */
+const everywhere = (pattern: RegExp) => new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`);
+
+/** The version each copy says, by file: null where the pattern is not found, each version it says where they differ. */
 export function copies(): Record<string, string | null> {
-  return Object.fromEntries(COPIES.map(({ file, pattern }) => [file, pattern.exec(readFileSync(new URL(file, ROOT), "utf8"))?.[1] ?? null]));
+  return Object.fromEntries(
+    COPIES.map(({ file, pattern }) => {
+      const says = [...new Set([...readFileSync(new URL(file, ROOT), "utf8").matchAll(everywhere(pattern))].map((m) => m[1]))];
+      return [file, says.length ? says.join(", ") : null];
+    }),
+  );
 }
 
 /** Writes `version` into every copy; answers the files it changed. Throws when a copy's pattern is not found. */
@@ -42,10 +51,10 @@ export function write(version: string): string[] {
   for (const { file, pattern } of COPIES) {
     const url = new URL(file, ROOT);
     const text = readFileSync(url, "utf8");
-    const found = pattern.exec(text);
-    if (!found) throw new Error(`${file}: no version where scripts/version.ts looks for it (${pattern})`);
-    if (found[1] === version) continue;
-    writeFileSync(url, text.replace(pattern, (whole, old: string) => whole.replace(old, version)));
+    const found = [...text.matchAll(everywhere(pattern))];
+    if (!found.length) throw new Error(`${file}: no version where scripts/version.ts looks for it (${pattern})`);
+    if (found.every((m) => m[1] === version)) continue;
+    writeFileSync(url, text.replace(everywhere(pattern), (whole, old: string) => whole.replace(old, version)));
     changed.push(file);
   }
   return changed;
