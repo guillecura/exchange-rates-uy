@@ -1,14 +1,16 @@
 /**
  * The market's archive: `data/market/YYYY-MM.json`, every day since 2 March 2024, every ISO currency against the
- * dollar. It ships in the npm package and is what every client and server reads for a day gone by, so at run time
- * nothing asks anyone else for the past.
+ * dollar. It grows every day on the repository's `main` and ships in the npm package each month, and it is what every
+ * client and server reads for a day gone by, so at run time nothing asks anyone else for the past.
  *
  *   node scripts/archive.ts              # adds every day missing up to yesterday (Montevideo)
  *   node scripts/archive.ts 2026-11-30   # … up to that day
  *
  * The figures are public-domain daily reference rates (CC0), taken once here and kept. ExchangeRate-API's table,
  * which a server reads every day, is not put here: its terms let a server keep it for its own use, not publish it.
- * Run once a month by `.github/workflows/archive.yml`, which publishes the package when a month grew.
+ * Run every day by `.github/workflows/archive.yml` (09:00 UTC), which commits the new days to `main` and publishes
+ * nothing; its monthly release puts them on npm. The clients read `main` first for a day their version's archive lacks
+ * (`floatingArchiveUrls`), so they see yesterday without a release.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { PAST_MARKET_FROM, type MarketMonth } from "../src/rates/market.ts";

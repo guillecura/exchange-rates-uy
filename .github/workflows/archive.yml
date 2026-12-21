@@ -1,7 +1,14 @@
-# The package's monthly release: INE's IPC for the month gone by (data/ipc.json, scripts/ipc.ts), the market's archive's
-# days up to yesterday (data/market), and locale-atlas's newest 1.x copied in (scripts/atlas.ts) when it moved and the
-# JavaScript, Swift and Kotlin tests all take it. npm takes it from this workflow alone (trusted publishing: no token
-# kept anywhere), so every release goes through here, in one of three ways:
+# The market's archive, every day, and the package's monthly release.
+#
+# Every day at 09:00 UTC (06:00 in Montevideo, after fawazahmed0's currency-api has published the day before), the
+# `daily` job adds the market's days up to yesterday (data/market, scripts/archive.ts) and commits them to main, and
+# publishes nothing: the clients read main first for a day their version's archive lacks, so they see yesterday
+# without a release.
+#
+# The monthly release: INE's IPC for the month gone by (data/ipc.json, scripts/ipc.ts), the market's archive's days up to
+# yesterday (data/market; main has them already, from the daily job), and locale-atlas's newest 1.x copied in
+# (scripts/atlas.ts) when it moved and the JavaScript, Swift and Kotlin tests all take it. npm takes it from this
+# workflow alone (trusted publishing: no token kept anywhere), so every release goes through here, in one of three ways:
 #   - the schedule, each day from the 3rd to the 8th, as INE publishes the month gone by's IPC in its first working
 #     days: a patch the day data/ipc.json gains a month, or on the 8th when nothing was released this month yet, and
 #     nothing otherwise;
@@ -10,7 +17,10 @@
 #     says the same version and npm does not have it yet.
 name: Archive
 on:
-  schedule: [{ cron: "0 21 3-8 * *" }]   # the 3rd to the 8th, 18:00 in Montevideo
+  # Each job below tells the two apart by github.event.schedule, which is the cron string as written here.
+  schedule:
+    - cron: "0 9 * * *"     # every day, 06:00 in Montevideo: the market's days up to yesterday, committed, no release
+    - cron: "0 21 3-8 * *"  # the 3rd to the 8th, 18:00 in Montevideo: the monthly release
   workflow_dispatch:
     inputs:
       to: { description: "Add days up to this one (YYYY-MM-DD); yesterday by default", required: false }
@@ -30,12 +40,39 @@ permissions:
   id-token: write
 concurrency: { group: archive }
 jobs:
-  # A scheduled day asks first whether it has anything to do, so the days after the month's release cost seconds and no
-  # macOS run: it goes on while data/ipc.json lacks the month gone by (INE has not published it, or it was not taken
-  # yet), and on the 8th when npm has no release of this month (Montevideo's), so the month's days go out even when INE
-  # is late.
+  # The market's archive, every day: the days up to yesterday (Montevideo) that data/market lacks, committed to main and
+  # nothing else (no version, no tag, no npm). A day fawazahmed0 has not published yet is not added, and the next run
+  # asks for it again (scripts/archive.ts adds every day missing). GitHub's own token starts no other workflow with the
+  # push, and the run is in the same concurrency group as the release, so the two never commit at once.
+  daily:
+    if: github.event.schedule == '0 9 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      # scripts/archive.ts needs no dependency: Node runs it and the package's own sources as they are.
+      - run: npm run archive
+      - run: |
+          if [ -z "$(git status --porcelain -- data/market)" ]; then
+            echo "::notice::no new day in the market's archive"
+            exit 0
+          fi
+          LAST=$(node -p 'const f = require("fs").readdirSync("data/market").sort().pop(); Object.keys(require(`./data/market/${f}`).days).sort().pop()')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/market
+          git commit -m "the market's archive through $LAST"
+          # A commit pushed to main meanwhile (by hand) goes under this one: only data/market is touched here.
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+  # The monthly release. A scheduled day of it (the 3rd to the 8th) asks first whether it has anything to do, so the days
+  # after the month's release cost seconds and no macOS run: it goes on while data/ipc.json lacks the month gone by (INE
+  # has not published it, or it was not taken yet), and on the 8th when npm has no release of this month (Montevideo's),
+  # so the month's days go out even when INE is late. The daily schedule skips it, and so the jobs after it.
   when:
-    if: github.event_name == 'schedule'
+    if: github.event.schedule == '0 21 3-8 * *'
     runs-on: ubuntu-latest
     outputs:
       go: ${{ steps.when.outputs.go }}
