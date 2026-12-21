@@ -244,18 +244,61 @@ class RatesClientTest {
 
     @Test fun aMonthThisVersionLacksComesFromTheNewestRelease() = runBlocking {
         val asked = archive({ if (it.contains("/pinned/")) 404 else 200 }, "2026-10")
-        val rates = RatesClient.direct(direct({ listOf("pinned/npm/$it", "pinned/tag/$it") }, { listOf("floating/npm/$it", "floating/main/$it") }))
+        val rates = RatesClient.direct(direct({ listOf("pinned/npm/$it", "pinned/tag/$it") }, { listOf("floating/main/$it", "floating/npm/$it") }))
         val past = rates.market("2026-10-20")
-        assertEquals("2026-10-19", past.day, "the newest release's copy, each day still only plausible")
+        assertEquals("2026-10-19", past.day, "the newest copy, each day still only plausible")
         assertEquals(40.19, past.perUsd["UYU"])
-        assertEquals(listOf("/archive/pinned/npm/2026-10", "/archive/pinned/tag/2026-10", "/archive/floating/npm/2026-10"), asked.toList())
+        assertEquals(listOf("/archive/pinned/npm/2026-10", "/archive/pinned/tag/2026-10", "/archive/floating/main/2026-10"), asked.toList())
         assertEquals(
             listOf(
-                "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json",
                 "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json",
+                "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json",
             ),
             Direct.floatingArchiveUrlsOf("2026-10"),
+            "the repository's main first (it gains yesterday every day), then the newest release's",
         )
+    }
+
+    @Test fun theRepositorysMainIsReadBeforeTheNewestRelease() = runBlocking {
+        // The client's own order, served here: each URL's host and path under /archive/.
+        val floating = { m: String -> Direct.floatingArchiveUrlsOf(m).map { java.net.URI(it).let { u -> "${u.host}${u.path}" } } }
+        val main = "/archive/raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json"
+        val npm = "/archive/cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json"
+        var mainHas: Int? = 20 // main's last day; null: main down (503); 0: main has no such month (404)
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.removeContext("/")
+        server.createContext("/") { ex ->
+            val path = ex.requestURI.path
+            val (code, body) = if (path.startsWith("/archive/")) {
+                asked.add(path)
+                // This version's October and @2 (the last release) up to the 9th; main up to yesterday, or down, or a 404.
+                when (val last = if (path == main) mainHas else 9) {
+                    null -> 503 to ""
+                    0 -> 404 to "not found"
+                    else -> 200 to (1..last).joinToString(",", """{"base":"USD","month":"2026-10","days":{""", "}}") {
+                        "\"2026-10-%02d\":{\"USD\":1,\"UYU\":%s}".format(it, 40 + it / 100.0)
+                    }
+                }
+            } else {
+                200 to """{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"""
+            }
+            val bytes = body.toByteArray()
+            ex.sendResponseHeaders(code, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        val pinned = { m: String -> listOf("pinned/$m") }
+        assertEquals("2026-10-20", RatesClient.direct(direct(pinned, floating)).market("2026-10-20").day, "yesterday, from main")
+        assertEquals(listOf("/archive/pinned/2026-10", main), asked.toList(), "@2 never asked while main answers")
+
+        asked.clear()
+        mainHas = null
+        assertEquals("2026-10-09", RatesClient.direct(direct(pinned, floating)).market("2026-10-12").day, "main down: @2 answers, its last day within a week")
+        assertEquals(listOf("/archive/pinned/2026-10", main, npm), asked.toList(), "main, then @2, each once")
+
+        asked.clear()
+        mainHas = 0
+        assertEquals("2026-10-09", RatesClient.direct(direct(pinned, floating)).market("2026-10-12").day, "main without the month: @2 all the same")
+        assertEquals(listOf("/archive/pinned/2026-10", main, npm), asked.toList())
     }
 
     @Test fun aDayThisVersionsMonthLacksComesFromTheNewestReleasesCopyOfIt() = runBlocking {

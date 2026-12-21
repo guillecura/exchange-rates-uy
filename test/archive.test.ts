@@ -73,9 +73,9 @@ test("with `floating` (what the clients read), a month this version's archive la
   assert.deepEqual([t?.day, t?.perUsd.UYU], ["2027-02-09", 40.9], "the 10th has a negative: the 9th answers");
   assert.deepEqual(asked, [...archiveUrls("2027-02"), floatingArchiveUrls("2027-02")[0]], "this version's two first, then the newest release's");
   assert.deepEqual(floatingArchiveUrls("2027-02"), [
-    "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2027-02.json",
     "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2027-02.json",
-  ]);
+    "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2027-02.json",
+  ], "the repository's main first (it gains yesterday every day), then the newest release's");
 
   // Without it, the same month is this version's only (remembered: it has none), and what the floating copy said is
   // never answered.
@@ -93,6 +93,44 @@ test("with `floating` (what the clients read), a month this version's archive la
   }) as typeof fetch;
   assert.equal((await pastMarketTable("2025-06-15", pinned, { floating: true }))?.perUsd.UYU, 40.15);
   assert.deepEqual(asked, [archiveUrls("2025-06")[0]]);
+  forgetArchive();
+});
+
+test("with `floating`, the repository's main is read first: a day it has answers without asking @2, and @2 answers only when main gives no file", async () => {
+  const MAIN = "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/";
+  const NPM = "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/";
+  /** This version's December and @2 (the last release) up to the 9th; main up to `main` (yesterday), down (null) or a 404. */
+  const copies = (main: number | null) => {
+    const asked: string[] = [];
+    const month = (last: number) => Response.json({ base: "USD", month: "2026-12", days: Object.fromEntries(
+      Array.from({ length: last }, (_, i) => [`2026-12-${String(i + 1).padStart(2, "0")}`, { USD: 1, UYU: 40 + (i + 1) / 100 }])) });
+    const fetcher = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      asked.push(url);
+      if (!url.startsWith(MAIN)) return month(9);
+      return main === null ? new Response("", { status: 503 }) : main === 404 ? new Response("not found", { status: 404 }) : month(main);
+    }) as typeof fetch;
+    return { asked, fetcher };
+  };
+
+  forgetArchive();
+  const up = copies(20);
+  const t = await pastMarketTable("2026-12-20", up.fetcher, { floating: true });
+  assert.deepEqual([t?.day, t?.perUsd.UYU], ["2026-12-20", 40.2], "yesterday, from main");
+  assert.deepEqual(up.asked, [archiveUrls("2026-12")[0], floatingArchiveUrls("2026-12")[0]]);
+  assert.ok(up.asked.every((u) => !u.startsWith(NPM)), "@2 never asked while main answers");
+
+  // main down: @2 answers, with what the last release has (the 9th, the last within a week of the 12th).
+  forgetArchive();
+  const down = copies(null);
+  assert.equal((await pastMarketTable("2026-12-12", down.fetcher, { floating: true }))?.day, "2026-12-09");
+  assert.deepEqual(down.asked, [archiveUrls("2026-12")[0], ...floatingArchiveUrls("2026-12")], "main, then @2, each once");
+
+  // main without the month (a 404): @2 all the same.
+  forgetArchive();
+  const none = copies(404);
+  assert.equal((await pastMarketTable("2026-12-12", none.fetcher, { floating: true }))?.day, "2026-12-09");
+  assert.deepEqual(none.asked.slice(1), floatingArchiveUrls("2026-12"));
   forgetArchive();
 });
 

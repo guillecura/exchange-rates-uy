@@ -10,9 +10,10 @@ import kotlinx.serialization.json.Json
  * The client without a server: the same calls, answered by reading the sources directly, with the same arithmetic as
  * the server and the JavaScript client (src/rates in the package): the BCU's SOAP service, one day or a range at a
  * time, and ExchangeRate-API's table; the market's past days (from 2 March 2024) from the package's own archive
- * (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest release's for a day
- * this version's lacks. Blocking: [RatesClient] runs it on IO. [clock] is what the archive's months are kept by (a
- * test's; the system's otherwise).
+ * (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest copy for a day
+ * this version's lacks (the repository's `main`, which gains yesterday every day, then the newest release's).
+ * Blocking: [RatesClient] runs it on IO. [clock] is what the archive's months are kept by (a test's; the system's
+ * otherwise).
  *
  * The market is always read here, with a server or without one ([market], [history], [convert] with
  * [Source.MARKET]): ExchangeRate-API's terms let no server hand its figures on, so whoever shows them reads them, with
@@ -68,13 +69,16 @@ internal class Direct(
         )
 
         /**
-         * The newest release's copy (`@2` on npm, the repository's `main`), which grows every month: read only for a day
+         * The newest copy, in order (the package's floatingArchiveUrls): the repository's `main`, which gains yesterday
+         * every day, then the newest release's (`@2` on npm), read only when `main` gives no file. Read only for a day
          * [archiveUrlsOf] cannot give (its month lacks the day, or there is no such month: an app built before it).
-         * Nothing here is kept for good, and each day of it is still taken only whole and plausible ([plausible]).
+         * Nothing here is kept for good, and each day of it is still taken only whole and plausible ([plausible]). A day
+         * committed to `main` shows within GitHub's cache (`max-age=300`); a month already read without it is read again
+         * after six hours.
          */
         fun floatingArchiveUrlsOf(month: String) = listOf(
-            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/$month.json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/$month.json",
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/$month.json",
         )
 
         /**
@@ -177,7 +181,7 @@ internal class Direct(
     private data class ArchiveMonth(val month: String? = null, val days: Map<String, Map<String, Double>> = emptyMap())
 
     /**
-     * The months of the archive read, kept, each copy on its own (this version's, the newest release's), with when each
+     * The months of the archive read, kept, each copy on its own (this version's, the newest one), with when each
      * may be read again: one answered after six hours when a day asked for is not in it; one no copy could give (none has
      * it yet, or the network failed) after a minute, so walking back a week or a history day by day costs its URLs once,
      * not once a day. A month read again that cannot be read keeps the days it had.
@@ -186,7 +190,7 @@ internal class Direct(
 
     /**
      * [day]'s table, only plausible: from this version's copy of its month; when that lacks the day (or has no plausible
-     * table for it, or there is no such month), from the newest release's.
+     * table for it, or there is no such month), from the newest copy (`main`, then `@2`).
      */
     private fun archived(day: String): Map<String, Double>? {
         val month = day.take(7)

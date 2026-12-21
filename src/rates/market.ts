@@ -83,13 +83,14 @@ export async function marketTable(fetcher: typeof fetch = fetch): Promise<Market
  * ExchangeRate-API's free table is only today's, so a day gone by comes from
  * `data/market/YYYY-MM.json`: every currency against the dollar, once a day since
  * 2 March 2024, public-domain reference rates (within about one percent of
- * ExchangeRate-API's) kept in the repository and published with the package every
- * month (`scripts/archive.ts`). It is read as **this version** shipped it: from npm through jsDelivr
- * (`exchange-rates-uy@<version>`), or from the repository's tag (`v<version>`) when
- * jsDelivr fails, a month a request, kept in memory. A day this version's archive does
- * not have (a month after it, or the rest of a month it was cut in) is read from the
- * newest release instead (`floating`), each day still
- * taken only whole and plausible. Being CC0, it is the one table a server may hand on.
+ * ExchangeRate-API's) kept in the repository, where it gains yesterday every day, and
+ * published with the package every month (`scripts/archive.ts`). It is read as **this
+ * version** shipped it: from npm through jsDelivr (`exchange-rates-uy@<version>`), or
+ * from the repository's tag (`v<version>`) when jsDelivr fails, a month a request, kept
+ * in memory. A day this version's archive does not have (a month after it, or the rest
+ * of a month it was cut in) is read from the newest copy instead (`floating`: the
+ * repository's `main` first, then the newest release), each day still taken only whole
+ * and plausible. Being CC0, it is the one table a server may hand on.
  */
 export const PAST_MARKET_FROM = "2024-03-02";
 
@@ -116,13 +117,17 @@ export const archiveUrls = (month: string) => [
 ];
 
 /**
- * The newest release's copy (`@2` on npm, the repository's `main`), which grows every month. A client reads it
- * (`pastMarketTable(day, fetch, { floating: true })`) only for a day `archiveUrls` cannot give (its month lacks the day,
- * or there is no such month): it keeps nothing, so a newer day answers and is forgotten.
+ * The newest copy, in order: the repository's `main`, which gains yesterday every day (`.github/workflows/archive.yml`,
+ * 09:00 UTC), then the newest release's (`@2` on npm through jsDelivr), which gains the month's days with each monthly
+ * release, read only when `main` gives no file (a 404, a timeout, a 5xx, a body that is not the month). A client reads
+ * them (`pastMarketTable(day, fetch, { floating: true })`) only for a day `archiveUrls` cannot give (its month lacks
+ * the day, or there is no such month): it keeps nothing for good, so a newer day answers and is forgotten. A day
+ * committed to `main` shows within GitHub's cache (`max-age=300`), and a client that already read its month without it
+ * reads it again six hours after (`STALE`).
  */
 export const floatingArchiveUrls = (month: string) => [
-  `https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/${month}.json`,
   `https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/${month}.json`,
+  `https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/${month}.json`,
 ];
 
 /**
@@ -150,7 +155,7 @@ interface KeptMonth {
   next: number;
 }
 
-/** The copies of months read, by month: this version's under the month, the newest release's apart (`YYYY-MM floating`). */
+/** The copies of months read, by month: this version's under the month, the newest copy apart (`YYYY-MM floating`). */
 const months = new Map<string, KeptMonth>();
 /** A month read again after this long when a day asked for is not in it. */
 const STALE = 6 * 3_600_000;
@@ -216,8 +221,9 @@ function dayIn(file: MonthRead, day: string): MarketTable | "absent" | "failed" 
 /** Options for `pastMarketTable`. */
 export interface PastMarketOptions {
   /**
-   * Also read the newest release's copy (`floatingArchiveUrls`) for a day this version's archive cannot give (its month lacks
-   * the day, or this version has no such month). What the clients do: they keep nothing for good.
+   * Also read the newest copy (`floatingArchiveUrls`: the repository's `main`, then `@2`) for a day this version's archive
+   * cannot give (its month lacks the day, or this version has no such month). What the clients do: they keep nothing
+   * for good.
    */
   floating?: boolean;
 }
@@ -256,7 +262,8 @@ export async function archivedMarketDay(day: string, fetcher: typeof fetch = fet
 
 /**
  * `day`'s table: from this version's copy of its month; with `floating` (a client), when that copy lacks the day or
- * has no plausible table for it, or there is no such copy, from the newest release's, which is read and kept on its own.
+ * has no plausible table for it, or there is no such copy, from the newest copy (`floatingArchiveUrls`: `main`, then
+ * `@2`), which is read and kept on its own.
  * Each day only whole and plausible.
  */
 async function archivedDay(day: string, fetcher: typeof fetch, floating: boolean): Promise<MarketTable | "absent" | "failed"> {

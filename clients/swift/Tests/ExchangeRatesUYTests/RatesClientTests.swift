@@ -255,9 +255,47 @@ final class RatesClientTests: XCTestCase {
         XCTAssertEqual(past.perUsd["UYU"], 40.19)
         XCTAssertEqual(asked, (Direct.archiveURLs("2026-10") + Direct.floatingArchiveURLs("2026-10").prefix(1)).map(\.absoluteString))
         XCTAssertEqual(Direct.floatingArchiveURLs("2026-10").map(\.absoluteString), [
-            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/2026-10.json",
-        ])
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/2026-10.json",
+        ], "the repository's main first (it gains yesterday every day), then the newest release's")
+    }
+
+    func testTheRepositorysMainIsReadBeforeTheNewestRelease() async throws {
+        let main = "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/"
+        let npm = "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/"
+        var asked: [String] = []
+        var mainHas: Int? = 20  // main's last day; nil: main down (503); 0: main has no such month (404)
+        Stub.answer = { req in
+            if let url = req.url?.absoluteString, url.contains("/data/market/") {
+                asked.append(url)
+                // This version's October and @2 (the last release) up to the 9th; main up to yesterday, or down, or a 404.
+                var last = 9
+                if url.hasPrefix(main) {
+                    guard let m = mainHas else { return (503, "") }
+                    if m == 0 { return (404, "not found") }
+                    last = m
+                }
+                let days = (1...last).map { d in #""2026-10-\#(String(format: "%02d", d))":{"USD":1,"UYU":\#(40 + Double(d) / 100)}"# }
+                return (200, #"{"base":"USD","month":"2026-10","days":{\#(days.joined(separator: ","))}}"#)
+            }
+            return (200, #"{"result":"success","time_last_update_unix":1795478551,"rates":{"USD":1,"UYU":40.5,"EUR":0.86}}"#)
+        }
+        let up = try await direct().market(date: "2026-10-20")
+        XCTAssertEqual(up.day, "2026-10-20", "yesterday, from main")
+        XCTAssertEqual(asked, [Direct.archiveURLs("2026-10")[0], Direct.floatingArchiveURLs("2026-10")[0]].map(\.absoluteString))
+        XCTAssertFalse(asked.contains { $0.hasPrefix(npm) }, "@2 never asked while main answers")
+
+        asked = []
+        mainHas = nil
+        let down = try await direct().market(date: "2026-10-12")
+        XCTAssertEqual(down.day, "2026-10-09", "main down: @2 answers, its last day within a week")
+        XCTAssertEqual(asked, ([Direct.archiveURLs("2026-10")[0]] + Direct.floatingArchiveURLs("2026-10")).map(\.absoluteString), "main, then @2, each once")
+
+        asked = []
+        mainHas = 0
+        let none = try await direct().market(date: "2026-10-12")
+        XCTAssertEqual(none.day, "2026-10-09", "main without the month: @2 all the same")
+        XCTAssertEqual(Array(asked.dropFirst()), Direct.floatingArchiveURLs("2026-10").map(\.absoluteString))
     }
 
     func testADayThisVersionsMonthLacksComesFromTheNewestReleasesCopyOfIt() async throws {

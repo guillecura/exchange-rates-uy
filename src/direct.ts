@@ -6,7 +6,8 @@
  * The market is always read here, with a server or without one (`marketReader`): ExchangeRate-API's terms let no
  * server hand its figures on, so whoever shows them reads them. Its past days come from the package's own archive
  * (`pastMarketTable`, back to 2 March 2024), a month per request and kept in memory: this version's copy first, and the
- * newest release's for a day this version's lacks (`floating`). The IPC is read here too, either way (`ipcReader`): INE's
+ * newest copy for a day this version's lacks (`floating`: the repository's `main`, which gains yesterday every day, then
+ * the newest release's). The IPC is read here too, either way (`ipcReader`): INE's
  * series as the package's newest release ships it (`data/ipc.json`), never asked of a server. What it cannot do: the BCU from a browser (it allows no other page to call it). The pairs and currencies
  * are the ones it is given, not a panel's.
  */
@@ -166,7 +167,7 @@ export function marketReader(fetcher: typeof fetch = (...a) => fetch(...a)): Mar
       // ExchangeRate-API's own day wins; before it, the archive.
       const t = await liveTable();
       if (t && date >= t.day) return t;
-      // This version's archive first; a day it lacks from the newest release's, each day only whole and plausible.
+      // This version's archive first; a day it lacks from the newest copy (main, then @2), each day only whole and plausible.
       const past = await pastMarketTable(date, fetcher, { floating: true }).catch(() => null);
       if (past) return past;
       throw new RatesError(404, `no market table for ${date}`);

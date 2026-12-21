@@ -3,8 +3,8 @@ import Foundation
 /// The client without a server: the same calls, answered by reading the sources directly, with the same arithmetic as
 /// the server and the JavaScript client (src/rates in the package): the BCU's SOAP service, one day or a range at a
 /// time, and ExchangeRate-API's table; the market's past days (from 2 March 2024) from the package's own archive
-/// (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest release's for a day
-/// this version's lacks.
+/// (`data/market/YYYY-MM.json`), a month per request, kept: this version's copy first, the newest copy for a day
+/// this version's lacks (the repository's `main`, which gains yesterday every day, then the newest release's).
 ///
 /// The market is always read here, with a server or without one (`RatesClient.marketReader`): ExchangeRate-API's terms
 /// let no server hand its figures on, so whoever shows them reads them, with its credit beside them.
@@ -60,13 +60,15 @@ struct Direct: Sendable {
         ].compactMap(URL.init(string:))
     }
 
-    /// The newest release's copy (`@2` on npm, the repository's `main`), which grows every month: read only for a day
+    /// The newest copy, in order (the package's floatingArchiveUrls): the repository's `main`, which gains yesterday
+    /// every day, then the newest release's (`@2` on npm), read only when `main` gives no file. Read only for a day
     /// `archiveURLs` cannot give (its month lacks the day, or there is no such month: an app built before it). Nothing
-    /// here is kept for good, and each day of it is still taken only whole and plausible (`plausible`).
+    /// here is kept for good, and each day of it is still taken only whole and plausible (`plausible`). A day committed
+    /// to `main` shows within GitHub's cache (`max-age=300`); a month already read without it is read again after `stale`.
     static func floatingArchiveURLs(_ month: String) -> [URL] {
         [
-            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/\(month).json",
             "https://raw.githubusercontent.com/guillecura/exchange-rates-uy/main/data/market/\(month).json",
+            "https://cdn.jsdelivr.net/npm/exchange-rates-uy@2/data/market/\(month).json",
         ].compactMap(URL.init(string:))
     }
 
@@ -83,7 +85,7 @@ struct Direct: Sendable {
         }
     }
 
-    /// The months of the archive read, kept, each copy on its own (this version's, the newest release's): one answered is
+    /// The months of the archive read, kept, each copy on its own (this version's, the newest one): one answered is
     /// read again after six hours when a day asked for is not in it (`stale`); one that no copy could give (none has it
     /// yet, or the network failed) is not asked for again for a minute (`retry`), so walking back a week or a history day
     /// by day costs its URLs once, not once a day. A month read again that cannot be read keeps the days it had.
@@ -94,7 +96,7 @@ struct Direct: Sendable {
         init(now: @escaping @Sendable () -> Date) { self.now = now }
 
         /// `day`'s table, only plausible: from this version's copy of its month; when that lacks the day (or has no
-        /// plausible table for it, or there is no such month), from the newest release's.
+        /// plausible table for it, or there is no such month), from the newest copy (`main`, then `@2`).
         func day(_ day: String, session: URLSession) async -> [String: Double]? {
             let month = String(day.prefix(7))
             if let t = await read(month, key: month, urls: Direct.archiveURLs(month), day: day, session: session), Direct.plausible(t) { return t }
