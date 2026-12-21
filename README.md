@@ -467,7 +467,7 @@ ExchangeRate-API's open endpoint lets anybody use its figures, for money too, wi
 
 ### Its past
 
-ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0, so it may be handed on and asks no credit) within about one percent of ExchangeRate-API's. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) with each monthly release), and it is free to use as it is:
+ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0, so it may be handed on and asks no credit) from [fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api), within about one percent of ExchangeRate-API's. Two sources because ExchangeRate-API's terms let anyone cache its figures for their own use but not re-distribute them, so its daily table can't go into a public archive. It grows every month (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) with each monthly release), and it is free to use as it is:
 
 ```js
 const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@2.5.0/data/market/2026-11.json").then((r) => r.json());
