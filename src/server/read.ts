@@ -53,7 +53,7 @@ async function quoted(sql: Sql): Promise<CurrencySpec[]> {
  * because a reading that failed on Thursday is filled in on Friday: the days the
  * bank published that are not kept yet are kept now, and the ones that are, again.
  */
-export async function readOfficial(sql: Sql, today: string): Promise<{ days: number; rows: number } | { error: string }> {
+export async function readOfficial(sql: Sql, today: string, now = Date.now()): Promise<{ days: number; rows: number } | { error: string }> {
   try {
     const wanted = await quoted(sql);
     if (!wanted.length) return { days: 0, rows: 0 };
@@ -61,11 +61,11 @@ export async function readOfficial(sql: Sql, today: string): Promise<{ days: num
     if (!readings.length) throw new Error("the BCU answered nothing for the last ten days");
     const rows = await keepOfficial(sql, readings);
     const out = { days: readings.length, rows };
-    await log(sql, "official", true, out);
+    await log(sql, "official", true, out, now);
     return out;
   } catch (e) {
     const out = { error: e instanceof Error ? e.message : String(e) };
-    await log(sql, "official", false, out);
+    await log(sql, "official", false, out, now);
     return out;
   }
 }
@@ -130,7 +130,7 @@ export async function tick(sql: Sql, now: Date, schedule: Schedule = DEFAULT_SCH
   const s = schedule.official;
   const due = s.weekdays.includes(weekday) ? [...s.hours].filter((h) => h <= hour).sort((a, b) => b - a)[0] : undefined;
   if (due !== undefined && (await claim(sql, day, `official:${due}`))) {
-    await readOfficial(sql, day);
+    await readOfficial(sql, day, now.getTime());
     done.push(`official:${due}`);
   }
   const newest = async () => (await sql.all<{ day: string | null }>(`select max(day) as day from {official}`).catch(() => []))[0]?.day ?? null;
@@ -144,7 +144,7 @@ export async function tick(sql: Sql, now: Date, schedule: Schedule = DEFAULT_SCH
     // service failing), the rates are read in the hour's first quarter only.
     const closed = await bcuLastClose();
     if (closed === null ? now.getUTCMinutes() < 15 : closed > kept) {
-      await readOfficial(sql, day);
+      await readOfficial(sql, day, now.getTime());
       done.push("official:catch-up");
     }
   }

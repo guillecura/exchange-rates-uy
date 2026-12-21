@@ -290,8 +290,8 @@ export async function claim(sql: Sql, day: string, slot: string): Promise<boolea
   return changes > 0;
 }
 
-export async function log(sql: Sql, job: string, ok: boolean, detail: unknown): Promise<void> {
-  const now = Date.now();
+/** `now`: the clock's time in ms (the tick's own, so the slots kept are measured from the day it runs, not the machine's). */
+export async function log(sql: Sql, job: string, ok: boolean, detail: unknown, now = Date.now()): Promise<void> {
   await sql.batch([
     [`insert into {log} (at, job, ok, detail) values (?, ?, ?, ?)`, [now, job, ok ? 1 : 0, JSON.stringify(detail ?? null)]],
     [`delete from {log} where at < ?`, [now - 90 * 86_400_000]],
