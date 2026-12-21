@@ -319,7 +319,7 @@ currencySymbol("USD")                                      // "US$": no client, 
 
 ```kotlin
 // settings.gradle.kts: repositories { maven("https://jitpack.io") }
-// build.gradle.kts:    implementation("com.github.guillecura:exchange-rates-uy:v2.5.0")
+// build.gradle.kts:    implementation("com.github.guillecura:exchange-rates-uy:v2.5.1")
 import uy.exchangerates.RatesClient
 import uy.exchangerates.currencyName
 
@@ -472,7 +472,7 @@ ExchangeRate-API's open endpoint lets anybody use its figures, for money too, wi
 ExchangeRate-API's free table is only today's, so the package ships its own archive: [`data/market/YYYY-MM.json`](data/market), every ISO 4217 currency against the dollar once a day since 2 March 2024, public-domain reference rates (CC0, so it may be handed on and asks no credit) from [fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api), within about one percent of ExchangeRate-API's. Two sources because ExchangeRate-API's terms let anyone cache its figures for their own use but not re-distribute them, so its daily table can't go into a public archive. It grows every day on the repository's `main` (`npm run archive`, run by [a workflow](.github/workflows/archive.yml) each morning) and reaches npm with each monthly release, and it is free to use as it is:
 
 ```js
-const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@2.5.0/data/market/2026-11.json").then((r) => r.json());
+const nov = await fetch("https://cdn.jsdelivr.net/npm/exchange-rates-uy@2.5.1/data/market/2026-11.json").then((r) => r.json());
 nov.days["2026-11-20"].UYU;   // pesos per dollar that day
 ```
 
@@ -495,9 +495,9 @@ Uruguay's official inflation is the Instituto Nacional de Estadística's Índice
 }
 ```
 
-A month is its index as INE stores it, and INE's monthly, year-to-date and 12-month changes in percent, rounded to two decimals as INE publishes them (`null` where INE has none). The file names no time it was read, so it changes only when the figures do, and it is free to use as it is: `https://cdn.jsdelivr.net/npm/exchange-rates-uy@2.5.0/data/ipc.json`.
+A month is its index as INE stores it, and INE's monthly, year-to-date and 12-month changes in percent, rounded to two decimals as INE publishes them (`null` where INE has none). The file names no time it was read, so it changes only when the figures do, and it is free to use as it is: `https://cdn.jsdelivr.net/npm/exchange-rates-uy@2.5.1/data/ipc.json`.
 
-Every client reads it, with a server or without one, and never asks the server: the newest release's copy first (`exchange-rates-uy@2.5.0` on jsDelivr), the repository's `main` when that one fails or lags behind the month INE must have published (from the 6th of a month, the month before; until then, the one before that), and its own version's copy only when neither answers. It keeps the file six hours (a minute after a read that gave nothing), and every answer comes from one file. Months are `YYYY-MM`.
+Every client reads it, with a server or without one, and never asks the server: the newest release's copy first (`exchange-rates-uy@2.5.1` on jsDelivr), the repository's `main` when that one fails or lags behind the month INE must have published (from the 6th of a month, the month before; until then, the one before that), and its own version's copy only when neither answers. It keeps the file six hours (a minute after a read that gave nothing), and every answer comes from one file. Months are `YYYY-MM`.
 
 ```ts
 const now = await rates.ipc();                                   // the newest month: { asked, month, base, index, monthly, yearToDate, twelveMonths }
